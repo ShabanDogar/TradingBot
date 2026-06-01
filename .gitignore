@@ -1,0 +1,42 @@
+# Environment
+.env
+*.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+*.egg
+
+# Logs
+*.log
+bot_stderr.log
+bot_stdout.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+.docker/
+
+# Visual Studio
+.vs/
+
+# Agent / project config (local, not needed for deployment)
+.claude/
+CLAUDE.md
+CLAUDE_CODE_TASK.md
+_debug_rules.py
+_deploy_guide.md
+
+# Phase docs (deployment doesn't need them)
+phase*.md
