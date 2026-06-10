@@ -176,6 +176,14 @@ def vwap_series(h,lo,c,vol) -> pd.Series:
     tp = (h+lo+c)/3
     return (tp*vol).cumsum()/vol.cumsum().replace(0,np.nan) if vol.sum()>0 else tp.expanding().mean()
 
+def macd_series(s: pd.Series, fast: int=12, slow: int=26, signal: int=9):
+    ema_f = s.ewm(span=fast, adjust=False).mean()
+    ema_s = s.ewm(span=slow, adjust=False).mean()
+    line = ema_f - ema_s
+    sig = line.ewm(span=signal, adjust=False).mean()
+    hist = line - sig
+    return line, sig, hist
+
 def last_f(s: pd.Series) -> Optional[float]:
     v=s.dropna(); return round(float(v.iloc[-1]),6) if len(v) else None
 
@@ -314,6 +322,86 @@ class CapitalComExchange(BaseExchange):
         sma50 = last_f(sma(c, 50)) if len(c) >= 50 else None
         sma200 = last_f(sma(c, 200)) if len(c) >= 200 else None
 
+        # ── SMA20 & MACD (Strategies 2 & 3) ──
+        sma20 = last_f(sma(c, 20))
+        macd_l, macd_sig, macd_hist = macd_series(c)
+        macd_line     = last_f(macd_l)
+        macd_signal   = last_f(macd_sig)
+        macd_histogram = last_f(macd_hist)
+
+        # Crossover detection (second-to-last value)
+        def _prev(series):
+            v = series.dropna()
+            return float(v.iloc[-2]) if len(v) >= 2 else None
+
+        prev_macd_line   = _prev(macd_l)
+        prev_macd_signal = _prev(macd_sig)
+        rsi_series       = rsi(c, 14)
+        prev_rsi14_val   = _prev(rsi_series)
+
+        macd_bullish_cross = (prev_macd_line is not None and prev_macd_signal is not None
+                              and prev_macd_line < prev_macd_signal and macd_line > macd_signal)
+        macd_bearish_cross = (prev_macd_line is not None and prev_macd_signal is not None
+                              and prev_macd_line > prev_macd_signal and macd_line < macd_signal)
+        rsi_cross_above_30 = prev_rsi14_val is not None and prev_rsi14_val < 30 and rsi14 >= 30
+        rsi_cross_below_70 = prev_rsi14_val is not None and prev_rsi14_val > 70 and rsi14 <= 70
+
+        # ── Divergence detection (last 20 bars) ──
+        def _check_divergence(price_series, ind_series, lookback=20):
+            p = price_series.dropna().tail(lookback).values
+            ind = ind_series.dropna().tail(lookback).values
+            if len(p) < lookback // 2 or len(ind) < lookback // 2:
+                return False, False
+            # Recent extreme vs prior period extreme
+            recent_low_p   = np.min(p[-5:])
+            prior_low_p    = np.min(p[-10:-5]) if len(p) >= 10 else recent_low_p
+            recent_high_p  = np.max(p[-5:])
+            prior_high_p   = np.max(p[-10:-5]) if len(p) >= 10 else recent_high_p
+            recent_low_i   = np.min(ind[-5:])
+            prior_low_i    = np.min(ind[-10:-5]) if len(ind) >= 10 else recent_low_i
+            recent_high_i  = np.max(ind[-5:])
+            prior_high_i   = np.max(ind[-10:-5]) if len(ind) >= 10 else recent_high_i
+            bull_div = recent_low_p < prior_low_p and recent_low_i > prior_low_i
+            bear_div = recent_high_p > prior_high_p and recent_high_i < prior_high_i
+            return bool(bull_div), bool(bear_div)
+
+        rsi_bull_div, rsi_bear_div   = _check_divergence(c, rsi_series) if len(rsi_series) >= 10 else (False, False)
+        macd_bull_div, macd_bear_div = _check_divergence(c, macd_l) if len(macd_l) >= 10 else (False, False)
+
+        # ── Candle patterns (last 3 candles) ──
+        def _candle_patterns(df):
+            result = {"bullish_engulfing": False, "bearish_engulfing": False, "hammer": False}
+            if len(df) < 3: return result
+            o = df["open"].values; hh = df["high"].values; ll = df["low"].values; cc = df["close"].values
+            for i in range(-3, 0):
+                idx = i
+                body = abs(cc[idx] - o[idx])
+                upper_wick = hh[idx] - max(cc[idx], o[idx])
+                lower_wick = min(cc[idx], o[idx]) - ll[idx]
+                total = hh[idx] - ll[idx]
+                if total > 0 and body > 0:
+                    if lower_wick >= 2 * body and upper_wick <= 0.3 * body:
+                        result["hammer"] = True
+                if i <= -2:
+                    pi = idx - 1
+                    if pi >= 0:
+                        if cc[pi] < o[pi] and cc[idx] > o[idx] and o[idx] <= cc[pi] and cc[idx] >= o[pi]:
+                            result["bullish_engulfing"] = True
+                        if cc[pi] > o[pi] and cc[idx] < o[idx] and o[idx] >= cc[pi] and cc[idx] <= o[pi]:
+                            result["bearish_engulfing"] = True
+            return result
+
+        patterns = _candle_patterns(df)
+
+        # ── Volume spike ──
+        vol_series = df["volume"]
+        vol_sma = vol_series.rolling(20).mean()
+        volume_spike = False
+        if len(vol_sma.dropna()) > 0:
+            avg_vol = float(vol_sma.iloc[-1])
+            cur_vol = float(vol_series.iloc[-1]) if len(vol_series) > 0 else 0
+            volume_spike = avg_vol > 0 and cur_vol > avg_vol * 1.5
+
         # ATR-based risk distances
         sl_dist = round(CFG.SL_ATR_MULT * atr14, 4) if atr14 else None
         tp_dist = round(CFG.TP_ATR_MULT * atr14, 4) if atr14 else None
@@ -330,6 +418,14 @@ class CapitalComExchange(BaseExchange):
             "ema9":e9,"ema21":e21,"rsi14":rsi14,"atr14":atr14,
             "adx14":adx14,"vwap":vwap14,
             "sma50":sma50,"sma200":sma200,
+            "sma20":sma20,
+            "macd_line":macd_line,"macd_signal":macd_signal,"macd_histogram":macd_histogram,
+            "macd_bullish_cross":macd_bullish_cross,"macd_bearish_cross":macd_bearish_cross,
+            "macd_bull_divergence":macd_bull_div,"macd_bear_divergence":macd_bear_div,
+            "rsi_cross_above_30":rsi_cross_above_30,"rsi_cross_below_70":rsi_cross_below_70,
+            "rsi_bull_divergence":rsi_bull_div,"rsi_bear_divergence":rsi_bear_div,
+            "candle_patterns":patterns,
+            "volume_spike":volume_spike,
             "sl_distance":sl_dist,"tp_distance":tp_dist,
             "balance":bal["balance"],"available":bal["available"],
             "pnl":bal["pnl"],"equity":bal["balance"]+bal["pnl"],
@@ -446,6 +542,303 @@ def make_exchange() -> BaseExchange:
     if CFG.EXCHANGE_TYPE=="bybit":   return BybitExchange()
     raise ValueError(f"Unknown EXCHANGE_TYPE: {CFG.EXCHANGE_TYPE}")
 
+# ── Strategy Engine (3-strategy framework) ─────────────────────────────────────
+"""
+Three-strategy framework:
+  1. EMA 9-21 Bounce Setup — pullback to EMA zone + reversal candle
+  2. MACD + 20-SMA Pullback — pullback to 20-SMA + MACD signal crossover
+  3. RSI + MACD Confluence — RSI leaving OB/OS + simultaneous MACD cross
+Critical Filters: Zero Line Filter, Divergence detection
+"""
+
+def _ema_bounce_strategy(s: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """
+    Strategy 1: EMA 9-21 Bounce
+    Long: bullish trend (price>EMA9>EMA21), price pulls back INTO EMA9-EMA21 zone,
+          bullish reversal candle + volume spike confirms bounce.
+    Short: bearish trend (price<EMA9<EMA21), price pulls up into EMA9-EMA21 zone,
+           bearish reversal candle.
+    """
+    price = s.get("price"); e9 = s.get("ema9"); e21 = s.get("ema21")
+    if None in (price, e9, e21): return None
+    atr14 = s.get("atr14") or 1
+
+    # EMA alignment determines trend direction
+    ema_bullish = e9 > e21
+    ema_bearish = e9 < e21
+    if not (ema_bullish or ema_bearish):
+        return None  # EMAs crossed / flat — no clear trend
+
+    spread = abs(e9 - e21)
+    zone_threshold = max(spread * 0.4, atr14 * 0.1)
+    lower_bound = min(e9, e21) - zone_threshold
+    upper_bound = max(e9, e21) + zone_threshold
+    in_zone = lower_bound <= price <= upper_bound
+    if not in_zone:
+        return None  # price outside EMA zone — no pullback
+
+    patterns = s.get("candle_patterns", {}) or {}
+    volume_spike = s.get("volume_spike", False)
+
+    if ema_bullish:
+        has_bullish_candle = patterns.get("bullish_engulfing", False) or patterns.get("hammer", False)
+        base_score = 55
+        if has_bullish_candle: base_score += 25
+        if volume_spike: base_score += 20
+        if has_bullish_candle or volume_spike:
+            return {
+                "strategy": "EMA 9-21 Bounce",
+                "direction": "BUY", "entry": round(price, 4),
+                "stop_loss": round(e21 - atr14 * 0.5, 4),
+                "confidence": min(base_score, 99),
+                "reason": f"Bullish EMA, price in bounce zone{' + bullish candle' if has_bullish_candle else ''}{' + volume spike' if volume_spike else ''}",
+            }
+
+    if ema_bearish:
+        has_bearish_candle = patterns.get("bearish_engulfing", False)
+        base_score = 55
+        if has_bearish_candle: base_score += 25
+        if volume_spike: base_score += 20
+        if has_bearish_candle or volume_spike:
+            return {
+                "strategy": "EMA 9-21 Bounce",
+                "direction": "SELL", "entry": round(price, 4),
+                "stop_loss": round(e9 + atr14 * 0.5, 4),
+                "confidence": min(base_score, 99),
+                "reason": f"Bearish EMA, price in bounce zone{' + bearish candle' if has_bearish_candle else ''}{' + volume spike' if volume_spike else ''}",
+            }
+    return None
+
+
+def _macd_sma_pullback_strategy(s: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """
+    Strategy 2: MACD + 20-Period SMA Pullback
+    Long: strong upward momentum, price pulls back to test 20-SMA,
+          MACD signal line crosses ABOVE MACD line (bullish crossover).
+    """
+    price = s.get("price"); sma20 = s.get("sma20")
+    macd_line = s.get("macd_line"); macd_signal = s.get("macd_signal")
+    macd_bullish = s.get("macd_bullish_cross", False)
+    atr14 = s.get("atr14") or 1
+    e9 = s.get("ema9"); e21 = s.get("ema21")
+
+    if None in (price, sma20, macd_line, macd_signal): return None
+
+    # Must have upward momentum (price above 20-SMA, EMA bullish)
+    uptrend = price > sma20 and (e9 is not None and e21 is not None and e9 > e21)
+
+    if not uptrend: return None
+
+    # Price must be near 20-SMA (pullback zone)
+    dist_to_sma = abs(price - sma20) / max(price, 1)
+    near_sma = dist_to_sma < 0.015  # within 1.5% of SMA20
+
+    if not near_sma: return None
+
+    # Entry signal: MACD signal line crosses above MACD line
+    if macd_bullish:
+        entry = round(price, 4)
+        sl = round(sma20 - atr14 * 0.5, 4)  # Below 20-SMA + buffer
+        confidence = 75
+        return {
+            "strategy": "MACD + 20-SMA Pullback",
+            "direction": "BUY", "entry": entry, "stop_loss": sl,
+            "confidence": confidence,
+            "reason": f"Price pulled back to 20-SMA ({sma20:.4f}) with MACD bullish crossover",
+        }
+    return None
+
+
+def _rsi_macd_confluence_strategy(s: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """
+    Strategy 3: RSI + MACD Confluence
+    Long: RSI crossing back ABOVE 30 (leaving oversold) + MACD bullish crossover.
+    Short: RSI crossing back BELOW 70 (leaving overbought) + MACD bearish crossover.
+    Zero Line Filter enforced here.
+    Exit: Close if either indicator gives contrary signal.
+    """
+    price = s.get("price")
+    rsi_cross_above = s.get("rsi_cross_above_30", False)
+    rsi_cross_below = s.get("rsi_cross_below_70", False)
+    macd_bullish = s.get("macd_bullish_cross", False)
+    macd_bearish = s.get("macd_bearish_cross", False)
+    macd_line = s.get("macd_line")
+    atr14 = s.get("atr14") or 1
+    e9 = s.get("ema9"); e21 = s.get("ema21")
+    sma20 = s.get("sma20")
+
+    if price is None: return None
+
+    # ── Zero Line Filter ──
+    # Never Long if MACD below zero; Never Short if MACD above zero
+    macd_zero = macd_line > 0 if macd_line is not None else None
+
+    # ── Long Setup ──
+    if rsi_cross_above and macd_bullish:
+        if macd_zero is False:  # MACD below zero — reject even on bullish cross
+            return {
+                "strategy": "RSI + MACD Confluence",
+                "direction": "BLOCKED", "entry": None, "stop_loss": None,
+                "confidence": 0,
+                "reason": "Zero Line Filter: MACD below zero, long rejected",
+            }
+        # Determine SL: below 20-SMA or 21 EMA (whichever is lower)
+        sl_candidate = None
+        if sma20 is not None and e21 is not None:
+            sl_candidate = min(sma20, e21)
+        elif sma20 is not None:
+            sl_candidate = sma20
+        elif e21 is not None:
+            sl_candidate = e21
+        sl = round(sl_candidate - atr14 * 0.4, 4) if sl_candidate else round(price * 0.97, 4)
+        entry = round(price, 4)
+        return {
+            "strategy": "RSI + MACD Confluence",
+            "direction": "BUY", "entry": entry, "stop_loss": sl,
+            "confidence": 85,
+            "reason": f"RSI crossed above 30 + MACD bullish crossover — confluence confirmed",
+        }
+
+    # ── Short Setup ──
+    if rsi_cross_below and macd_bearish:
+        if macd_zero is True:  # MACD above zero — reject
+            return {
+                "strategy": "RSI + MACD Confluence",
+                "direction": "BLOCKED", "entry": None, "stop_loss": None,
+                "confidence": 0,
+                "reason": "Zero Line Filter: MACD above zero, short rejected",
+            }
+        sl_candidate = None
+        if sma20 is not None and e21 is not None:
+            sl_candidate = max(sma20, e21)
+        elif sma20 is not None:
+            sl_candidate = sma20
+        elif e21 is not None:
+            sl_candidate = e21
+        sl = round(sl_candidate + atr14 * 0.4, 4) if sl_candidate else round(price * 1.03, 4)
+        entry = round(price, 4)
+        return {
+            "strategy": "RSI + MACD Confluence",
+            "direction": "SELL", "entry": entry, "stop_loss": sl,
+            "confidence": 85,
+            "reason": f"RSI crossed below 70 + MACD bearish crossover — confluence confirmed",
+        }
+
+    return None
+
+
+def evaluate_strategies_for_epic(s: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Run all 3 strategies against a single epic's signals.
+    Applies Zero Line Filter universally across all strategies.
+    Returns the best actionable setup (highest confidence) or a HOLD fallback.
+
+    Also outputs divergence warnings as early trend-exhaustion signals.
+    """
+    result = {
+        "strategy": None, "direction": "HOLD", "entry": None,
+        "stop_loss": None, "confidence": 0, "reason": "No strategy triggered",
+        "divergence_warning": False,
+    }
+
+    # ── Universal Zero Line Filter ──
+    # NEVER open long if MACD below zero; NEVER open short if MACD above zero
+    macd_line = s.get("macd_line")
+    macd_zero_block_long  = macd_line is not None and macd_line < 0
+    macd_zero_block_short = macd_line is not None and macd_line > 0
+
+    s1 = _ema_bounce_strategy(s)
+    s2 = _macd_sma_pullback_strategy(s)
+    s3 = _rsi_macd_confluence_strategy(s)
+
+    candidates = [c for c in (s1, s2, s3) if c and c.get("direction") not in ("HOLD", "BLOCKED")]
+
+    # Apply Zero Line Filter to all candidates
+    filtered = []
+    for c in candidates:
+        if c["direction"] == "BUY" and macd_zero_block_long:
+            continue
+        if c["direction"] == "SELL" and macd_zero_block_short:
+            continue
+        filtered.append(c)
+    candidates = filtered
+    if not candidates:
+        return result
+
+    # Pick highest confidence
+    best = max(candidates, key=lambda x: x.get("confidence", 0))
+
+    # ── Divergence warning ──
+    rsi_bear_div = s.get("rsi_bear_divergence", False)
+    macd_bear_div = s.get("macd_bear_divergence", False)
+    rsi_bull_div = s.get("rsi_bull_divergence", False)
+    macd_bull_div = s.get("macd_bull_divergence", False)
+    has_div_warning = False
+    if best["direction"] == "BUY" and (rsi_bear_div or macd_bear_div):
+        has_div_warning = True  # bearish divergence warns of exhaustion on a long
+    if best["direction"] == "SELL" and (rsi_bull_div or macd_bull_div):
+        has_div_warning = True  # bullish divergence warns of exhaustion on a short
+
+    result.update(best)
+    result["divergence_warning"] = has_div_warning
+    if has_div_warning:
+        result["reason"] += " ⚠️ Divergence detected — trend may be exhausting"
+        result["confidence"] = max(result["confidence"] - 15, 0)
+
+    return result
+
+
+def strategy_scored_selector(
+    signals_by_epic: Dict[str, Dict],
+    high_impact_news: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """
+    Strategy-aware best-setup selector.
+    Evaluates all 3 strategies per epic, factors confidence into selection.
+    Falls back to traditional ADX/EMA/VWAP logic if no strategy triggers.
+    """
+    if high_impact_news:
+        return None
+
+    candidates = []
+    for epic, s in signals_by_epic.items():
+        strat = evaluate_strategies_for_epic(s)
+        if strat["direction"] in ("BUY", "SELL") and strat["confidence"] >= 50:
+            adx = s.get("adx14") or 0
+            # Quality score blends strategy confidence with ADX
+            score = strat["confidence"] * 0.7 + min(adx, 50) / 50 * 30
+            # Penalise divergence
+            if strat.get("divergence_warning"):
+                score -= 20
+            entry = strat.get("entry") or s.get("price", 0)
+            stop_loss = strat.get("stop_loss")
+            sl_distance = abs(entry - stop_loss) if stop_loss else (s.get("sl_distance") or 0)
+            tp_distance = s.get("tp_distance") or sl_distance * 1.5
+            candidates.append({
+                "epic": epic,
+                "direction": strat["direction"],
+                "strategy": strat["strategy"],
+                "entry": entry,
+                "stop_loss": stop_loss,
+                "sl_distance": round(sl_distance, 4),
+                "tp_distance": round(tp_distance, 4),
+                "confidence": strat["confidence"],
+                "strategy_score": round(score, 1),
+                "adx": adx,
+                "divergence_warning": strat.get("divergence_warning", False),
+                "reason": strat["reason"],
+            })
+
+    if not candidates:
+        return None
+
+    winner = max(candidates, key=lambda x: x["strategy_score"])
+    log.info("Strategy selected: %s %s via %s (confidence=%d score=%.1f)",
+             winner["direction"], winner["epic"], winner["strategy"],
+             winner["confidence"], winner["strategy_score"])
+    return winner
+
+
 # ── AI Decision ───────────────────────────────────────────────────────────────
 def python_select_best(
     signals_by_epic: Dict[str, Dict],
@@ -453,13 +846,21 @@ def python_select_best(
     cooldown_filter: Optional[callable] = None,
 ) -> Optional[Dict[str, Any]]:
     """
-    Pure-Python best-setup selector — zero hallucination risk.
-    Mirrors the trading rules exactly: ADX≥threshold, EMA aligned, price vs VWAP.
+    Two-tier best-setup selector:
+      Tier 1 — Strategy Engine (3-strategy framework with MACD/RSI/EMA bounces).
+      Tier 2 — Fallback: ADX≥threshold, EMA aligned, price vs VWAP.
+
     Returns the best candidate dict or None if no valid setup exists.
     """
     if high_impact_news:
         return None
 
+    # ── Tier 1: Strategy-aware selection ──
+    strategy_winner = strategy_scored_selector(signals_by_epic)
+    if strategy_winner is not None:
+        return strategy_winner
+
+    # ── Tier 2: Traditional ADX/EMA/VWAP fallback ──
     candidates = []
     for epic, s in signals_by_epic.items():
         adx   = s.get("adx14") or 0
@@ -470,7 +871,6 @@ def python_select_best(
         sl_d  = s.get("sl_distance")
         tp_d  = s.get("tp_distance")
 
-        # Hard requirements
         if adx < CFG.ADX_MIN:
             continue
         if None in (e9, e21, price, vwap, sl_d, tp_d):
@@ -478,27 +878,21 @@ def python_select_best(
         if sl_d <= 0 or tp_d <= 0:
             continue
 
-        # Skip closed markets (US stocks outside trading hours)
         market_status = str(s.get("market_status", "")).upper()
         if market_status == "CLOSED":
             continue
 
-        # Direction
         if price > vwap and e9 > e21:
             direction = "BUY"
         elif price < vwap and e9 < e21:
             direction = "SELL"
         else:
-            continue  # EMA and VWAP not aligned
+            continue
 
-        # Quality score: higher ADX wins, tiebreak by normalised EMA spread
         atr = s.get("atr14") or 1
         ema_spread = abs(e9 - e21) / atr
-        # Require minimum EMA spread (avoid weak trends)
         if ema_spread < 0.3:
             continue
-        # Require price to be beyond the 21 EMA in trend direction
-        # (avoid entering during pullbacks to the EMA)
         if direction == "BUY" and price < e21 + 0.3 * atr:
             continue
         if direction == "SELL" and price > e21 - 0.3 * atr:
@@ -514,17 +908,20 @@ def python_select_best(
             "vwap":       vwap,
             "ema9":       e9,
             "ema21":      e21,
+            "strategy":   "Fallback ADX/EMA",
+            "confidence": 50,
+            "entry":      price,
+            "stop_loss":  None,  # calculated downstream
         })
 
     if not candidates:
         return None
 
-    # Pick winner: highest ADX, tiebreak by EMA spread
     winner = sorted(candidates,
                     key=lambda x: (x["adx"], x["ema_spread"]),
                     reverse=True)[0]
 
-    log.info("Python selected: %s %s  ADX=%.1f  EMA_spread=%.4f",
+    log.info("Fallback selected: %s %s  ADX=%.1f  EMA_spread=%.4f",
              winner["direction"], winner["epic"],
              winner["adx"], winner["ema_spread"])
     return winner
@@ -644,16 +1041,24 @@ def safety_veto(decision: Dict, signals_by_epic: Dict[str,Dict],
     return action, str(decision.get("reasoning",""))
 
 # ── Telegram ──────────────────────────────────────────────────────────────────
-def notify(text: str) -> None:
-    if not(CFG.TELEGRAM_BOT_TOKEN and CFG.TELEGRAM_CHAT_ID): return
+def _send_telegram(text: str) -> None:
+    """Internal: send Telegram message synchronously (run in a thread)."""
     try:
-        with httpx.Client(timeout=httpx.Timeout(10.,connect=5.)) as c:
-            http_req(c,"POST",
+        with httpx.Client(timeout=httpx.Timeout(5., connect=3.)) as c:
+            http_req(c, "POST",
                      f"https://api.telegram.org/bot{CFG.TELEGRAM_BOT_TOKEN}/sendMessage",
-                     retries=2,
-                     json={"chat_id":CFG.TELEGRAM_CHAT_ID,"text":text,
-                           "parse_mode":"HTML","disable_web_page_preview":True})
-    except Exception as e: log.warning("Telegram: %s",e)
+                     retries=1,
+                     json={"chat_id": CFG.TELEGRAM_CHAT_ID, "text": text,
+                           "parse_mode": "HTML", "disable_web_page_preview": True})
+    except Exception as e:
+        log.warning("Telegram: %s unreachable: %s",
+                    f"https://api.telegram.org/bot{CFG.TELEGRAM_BOT_TOKEN}/sendMessage", e)
+
+def notify(text: str) -> None:
+    """Non-blocking Telegram notification — fires in a daemon thread."""
+    if not (CFG.TELEGRAM_BOT_TOKEN and CFG.TELEGRAM_CHAT_ID): return
+    t = threading.Thread(target=_send_telegram, args=(text,), daemon=True)
+    t.start()
 
 def safe_lot(winner: Dict[str, Any], available: float) -> float:
     """Compute 0.5%-risk lot size from Python winner dict."""
@@ -743,6 +1148,13 @@ class ScalpBot:
                 result["signals"]={e:{"price":s.get("price"),"ema9":s.get("ema9"),
                     "ema21":s.get("ema21"),"rsi14":s.get("rsi14"),"atr14":s.get("atr14"),
                     "adx14":s.get("adx14"),"vwap":s.get("vwap"),
+                    "sma20":s.get("sma20"),
+                    "macd_line":s.get("macd_line"),"macd_signal":s.get("macd_signal"),
+                    "macd_histogram":s.get("macd_histogram"),
+                    "macd_bullish_cross":s.get("macd_bullish_cross"),
+                    "macd_bearish_cross":s.get("macd_bearish_cross"),
+                    "rsi_cross_above_30":s.get("rsi_cross_above_30"),
+                    "rsi_cross_below_70":s.get("rsi_cross_below_70"),
                     "sl_distance":s.get("sl_distance"),"tp_distance":s.get("tp_distance")}
                     for e,s in signals_by_epic.items()}
 
@@ -768,9 +1180,10 @@ class ScalpBot:
                 result["python_winner"] = python_winner
 
                 if python_winner:
-                    log.info("Python winner: %s %s  ADX=%.1f",
+                    strat_name = python_winner.get("strategy", "Fallback ADX/EMA")
+                    log.info("Python winner: %s %s via %s  ADX=%.1f",
                              python_winner["direction"], python_winner["epic"],
-                             python_winner["adx"])
+                             strat_name, python_winner.get("adx", 0))
                 else:
                     log.info("Python: no valid setup this tick "
                              "(ADX<%.0f or EMA/VWAP not aligned)", CFG.ADX_MIN)
@@ -779,16 +1192,25 @@ class ScalpBot:
                 if CFG.SKIP_AI or not CFG.OPENROUTER_API_KEY:
                     # Pure Python mode: Python winner IS the decision
                     if python_winner and not self.news_active:
+                        strat_name = python_winner.get("strategy", "Fallback ADX/EMA")
+                        entry = python_winner.get("entry")
+                        sl = python_winner.get("stop_loss")
+                        reason_parts = [f"Python-only via {strat_name}"]
+                        if entry: reason_parts.append(f"entry={entry}")
+                        if sl: reason_parts.append(f"SL={sl}")
+                        reason_parts.append(f"ADX={python_winner.get('adx',0):.1f}")
+                        if python_winner.get("divergence_warning"):
+                            reason_parts.append("⚠️ divergence")
                         decision = {
                             "action":    python_winner["direction"],
                             "symbol":    python_winner["epic"],
-                            "reasoning": (f"Python-only: ADX={python_winner['adx']:.1f} "
-                                         f"EMA_spread={python_winner['ema_spread']:.4f}"),
+                            "strategy":  strat_name,
+                            "reasoning": " | ".join(reason_parts),
                             "risk_status": "NORMAL",
                             "execution_details": {
                                 "lot_size":   safe_lot(python_winner, bal["available"]),
-                                "stop_loss":  python_winner["sl_distance"],
-                                "take_profit": python_winner["tp_distance"],
+                                "stop_loss":  python_winner.get("sl_distance") or sl or 0,
+                                "take_profit": python_winner.get("tp_distance", 0),
                             }
                         }
                     else:
@@ -1700,6 +2122,14 @@ def signals(epic:str): return app.state.bot.exchange.get_signals(epic.upper())
 @app.get("/positions",dependencies=[Depends(require_token)])
 def positions(): return app.state.bot.exchange.get_open_positions()
 
+@app.delete("/positions/{deal_id}",dependencies=[Depends(require_token)])
+def close_position(deal_id:str):
+    try:
+        r=app.state.bot.exchange.close_position(deal_id)
+        return {"status":"CLOSED","deal_id":deal_id,"result":r}
+    except Exception as e:
+        raise HTTPException(500,f"Close failed: {e}")
+
 @app.post("/run",dependencies=[Depends(require_token)])
 def run_now(): return app.state.bot.run_once()
 
@@ -2096,6 +2526,161 @@ def swing_auto_execute(body: SwingAutoExecuteRequest = None):
             f"Risk: ${best['risk_amount']:.2f} | "
             f"Deal: {result.get('dealReference', 'N/A')}"
         ) if success else f"❌ Execution failed: {result.get('reason', 'Unknown error')}",
+    }
+
+
+# ── Strategy Analysis Endpoints ────────────────────────────────────────────────
+
+@app.get("/strategy/analyze/{epic}", dependencies=[Depends(require_token)])
+def strategy_analyze(epic: str):
+    """
+    Run all 3 strategies against a single asset and return detailed analysis.
+    Output format:
+      1) Which strategy is triggering
+      2) The exact Entry Point
+      3) Where to place a strict Stop Loss
+      4) Confidence level
+    """
+    exchange = app.state.bot.exchange
+    epic = epic.upper()
+    try:
+        signals = exchange.get_signals(epic)
+    except Exception as e:
+        raise HTTPException(400, f"Failed to get signals for {epic}: {e}")
+
+    price = signals.get("price")
+    e9 = signals.get("ema9")
+    e21 = signals.get("ema21")
+    rsi14 = signals.get("rsi14")
+    adx14 = signals.get("adx14")
+    atr14 = signals.get("atr14")
+    sma20 = signals.get("sma20")
+    macd_line = signals.get("macd_line")
+    macd_signal = signals.get("macd_signal")
+    macd_hist = signals.get("macd_histogram")
+    vwap = signals.get("vwap")
+
+    # Run all strategies
+    s1 = _ema_bounce_strategy(signals)
+    s2 = _macd_sma_pullback_strategy(signals)
+    s3 = _rsi_macd_confluence_strategy(signals)
+
+    strategies = []
+    for label, s in [("EMA 9-21 Bounce", s1), ("MACD + 20-SMA Pullback", s2),
+                      ("RSI + MACD Confluence", s3)]:
+        if s:
+            strategies.append({
+                "name": label,
+                "triggering": s["direction"] in ("BUY", "SELL"),
+                "direction": s["direction"],
+                "entry": s.get("entry"),
+                "stop_loss": s.get("stop_loss"),
+                "confidence": s.get("confidence", 0),
+                "reason": s.get("reason", ""),
+            })
+        else:
+            strategies.append({
+                "name": label,
+                "triggering": False,
+                "direction": "HOLD",
+                "entry": None,
+                "stop_loss": None,
+                "confidence": 0,
+                "reason": "Conditions not met",
+            })
+
+    # Divergence warnings
+    divergence = {
+        "rsi_bullish": signals.get("rsi_bull_divergence", False),
+        "rsi_bearish": signals.get("rsi_bear_divergence", False),
+        "macd_bullish": signals.get("macd_bull_divergence", False),
+        "macd_bearish": signals.get("macd_bear_divergence", False),
+    }
+    div_warning = any(divergence.values())
+
+    # Zero Line Filter status
+    macd_zero = macd_line > 0 if macd_line is not None else None
+
+    # Best actionable strategy
+    actionable = [s for s in strategies if s.get("triggering") and s.get("direction") in ("BUY", "SELL")]
+    best = max(actionable, key=lambda x: x.get("confidence", 0)) if actionable else None
+
+    return {
+        "epic": epic,
+        "price": price,
+        "indicators": {
+            "ema9": e9, "ema21": e21,
+            "sma20": sma20,
+            "rsi14": rsi14,
+            "adx14": adx14,
+            "atr14": atr14,
+            "vwap": vwap,
+            "macd_line": macd_line,
+            "macd_signal": macd_signal,
+            "macd_histogram": macd_hist,
+            "macd_above_zero": macd_zero,
+            "macd_bullish_cross": signals.get("macd_bullish_cross", False),
+            "macd_bearish_cross": signals.get("macd_bearish_cross", False),
+            "rsi_cross_above_30": signals.get("rsi_cross_above_30", False),
+            "rsi_cross_below_70": signals.get("rsi_cross_below_70", False),
+        },
+        "strategies": strategies,
+        "best_setup": {
+            "strategy": best["name"] if best else None,
+            "triggering": best is not None,
+            "entry": best["entry"] if best else None,
+            "stop_loss": best["stop_loss"] if best else None,
+            "confidence": best["confidence"] if best else None,
+            "reason": best["reason"] if best else None,
+        } if best else None,
+        "divergence": divergence,
+        "divergence_warning": div_warning,
+        "zero_line_filter": {
+            "macd_above_zero": macd_zero,
+            "long_allowed": macd_zero is not False,  # allowed if not strictly below zero
+            "short_allowed": macd_zero is not True,  # allowed if not strictly above zero
+        },
+        "candle_patterns": signals.get("candle_patterns"),
+        "volume_spike": signals.get("volume_spike", False),
+    }
+
+
+@app.get("/strategies/scan", dependencies=[Depends(require_token)])
+def strategy_scan_all():
+    """
+    Scan all configured assets and return the best strategy-based setup.
+    Shows which strategy triggered, entry, stop loss, and confidence for each.
+    """
+    exchange = app.state.bot.exchange
+    results = []
+
+    for epic in CFG.EPICS:
+        try:
+            signals = exchange.get_signals(epic)
+            strat = evaluate_strategies_for_epic(signals)
+            results.append({
+                "epic": epic,
+                "price": signals.get("price"),
+                "direction": strat["direction"],
+                "strategy": strat.get("strategy"),
+                "entry": strat.get("entry"),
+                "stop_loss": strat.get("stop_loss"),
+                "confidence": strat.get("confidence"),
+                "reason": strat.get("reason"),
+                "divergence_warning": strat.get("divergence_warning", False),
+                "adx14": signals.get("adx14"),
+                "rsi14": signals.get("rsi14"),
+            })
+        except Exception as e:
+            results.append({"epic": epic, "error": str(e)})
+
+    actionable = [r for r in results if r.get("direction") in ("BUY", "SELL") and r.get("confidence", 0) >= 50]
+    best = max(actionable, key=lambda x: x.get("confidence", 0)) if actionable else None
+
+    return {
+        "scan": results,
+        "best_overall": best,
+        "actionable_count": len(actionable),
     }
 
 

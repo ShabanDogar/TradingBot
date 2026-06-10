@@ -1,27 +1,25 @@
 FROM python:3.11-slim
 
-WORKDIR /app
+# Create a non-root user as recommended by HF Spaces docs
+RUN useradd -m -u 1000 user && \
+    apt-get update && apt-get install -y --no-install-recommends curl tzdata && \
+    rm -rf /var/lib/apt/lists/*
 
-# Install system deps (curl for health checks, tzdata for timezone)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    tzdata \
-    && rm -rf /var/lib/apt/lists/*
+USER user
+ENV HOME=/home/user PATH=/home/user/.local/bin:$PATH
+WORKDIR $HOME/app
 
-# Copy and install Python dependencies
-COPY requirements.txt .
+COPY --chown=user requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Copy application
-COPY main_bot.py .
+COPY --chown=user main_bot.py dashboard.html .
 
-# Expose port (default 7860 for HF Spaces, Render injects its own PORT)
+ENV PORT=7860
 EXPOSE 7860
 
-# Health check — pings every 60s, keeps the process alive on free-tier platforms
-HEALTHCHECK --interval=60s --timeout=10s --start-period=15s --retries=3 \
-  CMD curl -fsS http://localhost:${PORT:-7860}/health || exit 1
+# Extended start-period: Capital.com login + scheduler init can take time
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=5 \
+  CMD curl -f http://localhost:${PORT}/health || exit 1
 
-# Run with uvicorn directly (more reliable than python main_bot.py for containers)
-CMD ["sh", "-c", "uvicorn main_bot:app --host 0.0.0.0 --port ${PORT:-7860} --log-level info"]
+CMD uvicorn main_bot:app --host 0.0.0.0 --port ${PORT} --log-level info --timeout-keep-alive 75

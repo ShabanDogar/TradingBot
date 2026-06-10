@@ -91,6 +91,10 @@
           class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors">
           ▶ Run Now
         </button>
+        <button id="btnStratScan" onclick="stratScan()"
+          class="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-sm font-semibold transition-colors">
+          📊 Strategy Scan
+        </button>
         <button id="btnNewsLock" onclick="toggleNews()"
           class="px-4 py-2 rounded-lg border border-slate-600 hover:border-slate-400 text-slate-300 text-sm font-semibold transition-colors">
           📰 News Lock: <span id="newsLockState">OFF</span>
@@ -147,10 +151,16 @@
             <div class="flex items-center gap-3 flex-wrap">
               <span id="decAction" class="px-3 py-1 rounded-full text-sm font-bold bg-slate-800 text-slate-400 border border-slate-700">—</span>
               <span id="decSymbol" class="mono text-white font-bold">—</span>
+              <span id="decStratName" class="text-xs px-2 py-0.5 rounded-full" style="background:rgba(30,41,59,0.8);color:#60a5fa;border:1px solid rgba(96,165,250,0.3);">—</span>
+              <span id="decConfidence" class="text-xs text-slate-400">—</span>
               <span id="decRiskStatus" class="ml-auto text-xs text-slate-500">—</span>
             </div>
             <p id="decReason" class="text-sm text-slate-300 italic leading-relaxed">—</p>
-            <div class="grid grid-cols-3 gap-2 pt-1">
+            <div class="grid grid-cols-4 gap-2 pt-1">
+              <div class="text-center rounded-lg p-2" style="background:rgba(30,41,59,0.6);">
+                <div class="text-xs text-slate-500 mb-1">ENTRY</div>
+                <div id="decEntry" class="mono text-sm text-white font-bold">—</div>
+              </div>
               <div class="text-center rounded-lg p-2" style="background:rgba(30,41,59,0.6);">
                 <div class="text-xs text-slate-500 mb-1">LOT SIZE</div>
                 <div id="decLot" class="mono text-sm text-white font-bold">—</div>
@@ -196,6 +206,16 @@
             </div>
             <div id="govByEpic" class="text-xs text-slate-500 space-y-1">
               <div class="text-center text-slate-600">No trades recorded today</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Strategy Analysis -->
+        <section id="stratSection" class="hidden">
+          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Strategy Analysis</h2>
+          <div class="card rounded-xl p-3 space-y-2">
+            <div id="stratResults" class="text-xs text-slate-500">
+              <div class="text-center text-slate-600 py-3">Run a Strategy Scan to see results</div>
             </div>
           </div>
         </section>
@@ -312,6 +332,71 @@ async function resumeBreaker() {
   } catch (e) {
     if (e.message !== 'Unauthorized') console.error('resumeBreaker:', e);
   }
+}
+
+async function stratScan() {
+  const btn = document.getElementById('btnStratScan');
+  btn.disabled = true;
+  btn.textContent = '⏳ Scanning…';
+  try {
+    const res = await apiFetch('/strategies/scan');
+    const data = await res.json();
+    renderStratScan(data);
+  } catch (e) {
+    if (e.message !== 'Unauthorized') console.error('stratScan:', e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📊 Strategy Scan';
+  }
+}
+
+function renderStratScan(data) {
+  const el = document.getElementById('stratResults');
+  const section = document.getElementById('stratSection');
+  section.classList.remove('hidden');
+
+  if (!data || !data.scan || !data.scan.length) {
+    el.innerHTML = '<div class="text-center text-slate-500 py-3">No scan results</div>';
+    return;
+  }
+
+  const scan = data.scan;
+  const best = data.best_overall;
+  const actionable = data.actionable_count || 0;
+
+  var html = '';
+  html += '<div class="flex justify-between text-xs text-slate-400 pb-2 border-b border-slate-700">';
+  html += '<span>Found <span class="text-white font-bold">' + actionable + '</span> actionable setups</span>';
+  if (best) {
+    html += '<span class="text-emerald-400">Best: <span class="mono font-bold">' + best.direction + ' ' + best.epic + '</span> (' + best.confidence + '%)</span>';
+  }
+  html += '</div>';
+
+  for (var i = 0; i < scan.length; i++) {
+    var s = scan[i];
+    if (s.error) {
+      html += '<div class="flex justify-between py-1.5 border-b border-slate-800 text-red-400">';
+      html += '<span class="mono">' + s.epic + '</span><span class="text-red-400">' + s.error + '</span></div>';
+      continue;
+    }
+    var dir = s.direction || 'HOLD';
+    var dirIcon = dir === 'BUY' ? '🟢' : dir === 'SELL' ? '🔴' : '⚫';
+    var dirClr = dir === 'BUY' ? '#4ade80' : dir === 'SELL' ? '#f87171' : '#64748b';
+    var strat = s.strategy || '—';
+    var conf = s.confidence || 0;
+    var divWarn = s.divergence_warning ? ' ⚠️' : '';
+
+    html += '<div class="flex items-center gap-2 py-1.5 border-b border-slate-800 text-xs">';
+    html += '<span class="mono font-bold text-white w-16">' + s.epic + '</span>';
+    html += '<span style="color:' + dirClr + ';font-weight:600;width:44px;">' + dirIcon + ' ' + dir + '</span>';
+    html += '<span style="color:#60a5fa;flex:1;">' + strat + divWarn + '</span>';
+    html += '<span class="mono" style="color:' + (conf >= 70 ? '#4ade80' : conf >= 50 ? '#fbbf24' : '#64748b') + ';">' + conf + '%</span>';
+    if (s.entry) html += '<span class="mono text-slate-400">@' + Number(s.entry).toLocaleString() + '</span>';
+    if (s.stop_loss) html += '<span class="mono text-red-400">SL:' + Number(s.stop_loss).toLocaleString() + '</span>';
+    html += '</div>';
+  }
+
+  el.innerHTML = html;
 }
 
 async function closePosition(dealId, epic) {
@@ -488,6 +573,16 @@ function renderInstruments(signals, selectedSym, finalAction) {
     const vwapLbl = aboveVwap ? '▲ Above VWAP' : '▼ Below VWAP';
     const vwapClr = aboveVwap ? '#4ade80' : '#f87171';
 
+    // MACD
+    const macdLine = s.macd_line, macdSig = s.macd_signal;
+    const macdBullCross = s.macd_bullish_cross;
+    const macdBearCross = s.macd_bearish_cross;
+    const macdCrossIcon = macdBullCross ? '🟢' : macdBearCross ? '🔴' : '';
+    const macdCrossLbl = macdBullCross ? ' Bull Cross' : macdBearCross ? ' Bear Cross' : '';
+    const macdCrossClr = macdBullCross ? '#4ade80' : macdBearCross ? '#f87171' : '#475569';
+    const macdZero = macdLine != null ? (Number(macdLine) > 0 ? '▲ Above 0' : '▼ Below 0') : '—';
+    const macdZeroClr = macdLine != null && Number(macdLine) > 0 ? '#4ade80' : '#f87171';
+
     const priceStr = price != null ? Number(price).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 6}) : '—';
     const slStr    = s.sl_distance != null ? Number(s.sl_distance).toFixed(4) : '—';
     const tpStr    = s.tp_distance != null ? Number(s.tp_distance).toFixed(4) : '—';
@@ -520,12 +615,17 @@ function renderInstruments(signals, selectedSym, finalAction) {
           '<div class="bar-fill h-1.5 rounded-full" style="width:' + rsiPct + '%;background:' + rsiBg + ';"></div>' +
         '</div>' +
       '</div>' +
-      '<div class="flex gap-3 text-xs">' +
+      '<div class="flex gap-3 text-xs flex-wrap">' +
         '<span style="color:' + emaClr + ';">' + emaLbl + '</span>' +
         '<span style="color:#334155;">|</span>' +
         '<span style="color:' + vwapClr + ';">' + vwapLbl + '</span>' +
+        '<span style="color:#334155;">|</span>' +
+        '<span style="color:' + macdZeroClr + ';">MACD ' + macdZero + '</span>' +
+        (macdCrossIcon ? '<span style="color:' + macdCrossClr + ';">' + macdCrossIcon + macdCrossLbl + '</span>' : '') +
       '</div>' +
       '<div class="flex gap-4 text-xs text-slate-400 pt-2 border-t border-slate-800">' +
+        '<span>MACD: <span class="mono" style="color:#94a3b8;">' + (macdLine != null ? Number(macdLine).toFixed(2) : '—') + '</span></span>' +
+        '<span>Signal: <span class="mono" style="color:#94a3b8;">' + (macdSig != null ? Number(macdSig).toFixed(2) : '—') + '</span></span>' +
         '<span>SL: <span class="mono" style="color:#f87171;">' + slStr + '</span></span>' +
         '<span>TP: <span class="mono" style="color:#4ade80;">' + tpStr + '</span></span>' +
       '</div>' +
@@ -541,6 +641,9 @@ function renderDecision(tick) {
   const reason = tick.reason || dec.reasoning || '—';
   const rs     = dec.risk_status || '—';
   const ed     = dec.execution_details || {};
+  const strat  = dec.strategy || '—';
+  const conf   = dec.confidence != null ? dec.confidence + '/100' : '—';
+  const entry  = dec.entry || ed.entry_price || '—';
 
   const badges = {
     BUY:   'background:rgba(20,83,45,0.6);color:#4ade80;border:1px solid rgba(34,197,94,0.5);',
@@ -553,12 +656,15 @@ function renderDecision(tick) {
   el.textContent = action;
   el.setAttribute('style', 'padding:2px 12px;border-radius:9999px;font-size:0.875rem;font-weight:700;' + (badges[action] || badges['HOLD']));
 
-  document.getElementById('decSymbol').textContent     = symbol || '—';
-  document.getElementById('decReason').textContent     = reason;
-  document.getElementById('decRiskStatus').textContent = rs;
-  document.getElementById('decLot').textContent        = ed.lot_size  != null ? ed.lot_size  : '—';
-  document.getElementById('decSL').textContent         = ed.stop_loss != null ? ed.stop_loss : '—';
-  document.getElementById('decTP').textContent         = ed.take_profit != null ? ed.take_profit : '—';
+  document.getElementById('decSymbol').textContent       = symbol || '—';
+  document.getElementById('decStratName').textContent    = strat !== '—' ? strat : '';
+  document.getElementById('decConfidence').textContent   = conf !== '—' ? 'Conf: ' + conf : '';
+  document.getElementById('decReason').textContent       = reason;
+  document.getElementById('decRiskStatus').textContent   = rs;
+  document.getElementById('decEntry').textContent        = entry;
+  document.getElementById('decLot').textContent          = ed.lot_size  != null ? ed.lot_size  : '—';
+  document.getElementById('decSL').textContent           = ed.stop_loss != null ? ed.stop_loss : '—';
+  document.getElementById('decTP').textContent           = ed.take_profit != null ? ed.take_profit : '—';
 }
 
 // ── Circuit Breaker Panel ─────────────────────────────────────────────────────

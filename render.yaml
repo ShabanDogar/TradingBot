@@ -1,6 +1,5 @@
-# Render.com Blueprint — Swing Trading Bot
+# Render.com Blueprint — Trading Bot v4
 # Deploy: Connect this repo on Render Dashboard -> Blueprint
-# Or:     Use "Render Deploy" button (create one on render.com)
 
 services:
   - type: web
@@ -15,7 +14,7 @@ services:
       - key: CAPITAL_BASE_URL
         value: https://demo-api-capital.backend-capital.com
       - key: CAPITAL_API_KEY
-        sync: false  # set manually in Render dashboard
+        sync: false
       - key: CAPITAL_IDENTIFIER
         sync: false
       - key: CAPITAL_PASSWORD
@@ -23,13 +22,15 @@ services:
       - key: EPICS
         value: BTCUSD,ETHUSD,XRPUSD,SOLUSD,ADAUSD,DOGEUSD,AAPL,TSLA,NVDA,AMZN,MSFT,GOOGL,META,NFLX
       - key: RESOLUTION
-        value: HOUR_4
+        value: HOUR
       - key: CANDLES
-        value: "250"
+        value: "168"
       - key: ADX_MIN
         value: "20"
+      - key: SKIP_AI
+        value: "true"
       - key: RISK_PCT
-        value: "0.015"
+        value: "0.03"
       - key: SWING_ALLOCATION
         value: "100"
       - key: SL_ATR_MULT
@@ -41,13 +42,13 @@ services:
       - key: OPENROUTER_MODEL
         value: openai/gpt-4o-mini
       - key: BROKER_TOKEN
-        generateValue: true  # auto-generate a random token
+        generateValue: true
       - key: PORT
         value: "7860"
       - key: LOOP_SECONDS
         value: "3600"
       - key: RUN_ON_START
-        value: "true"
+        value: "false"
       - key: MAX_TRADES_PER_DAY
         value: "4"
       - key: MAX_DAILY_LOSS
