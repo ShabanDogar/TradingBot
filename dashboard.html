@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scalp Engine v4</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: 'Inter', sans-serif; background: #020817; color: #e2e8f0; }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.5; transform: scale(1.25); }
+    }
+    .dot-pulse { animation: pulse-dot 1.5s ease-in-out infinite; }
+
+    .bar-fill { transition: width 0.5s ease; }
+
+    .card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(51, 65, 85, 0.55);
+      backdrop-filter: blur(10px);
+    }
+    .glow-buy  { border-color: rgba(34,197,94,0.55) !important; box-shadow: 0 0 22px rgba(34,197,94,0.14); }
+    .glow-sell { border-color: rgba(239,68,68,0.55) !important; box-shadow: 0 0 22px rgba(239,68,68,0.14); }
+
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track  { background: #0f172a; }
+    ::-webkit-scrollbar-thumb  { background: #334155; border-radius: 4px; }
+  </style>
+</head>
+<body class="min-h-screen">
+
+<!-- ═══════════════════════ LOGIN OVERLAY ═══════════════════════ -->
+<div id="loginOverlay" class="fixed inset-0 z-50 flex items-center justify-center" style="background:#020817;">
+  <div class="card rounded-2xl p-8 w-full max-w-sm shadow-2xl">
+    <div class="text-center mb-6">
+      <div class="text-4xl mb-2">📈</div>
+      <h1 class="text-2xl font-bold text-white">Scalp Engine v4</h1>
+      <p class="text-slate-400 text-sm mt-1">Enter your broker token to continue</p>
+    </div>
+    <div class="space-y-4">
+      <input
+        type="password"
+        id="tokenInput"
+        placeholder="BROKER_TOKEN"
+        class="w-full px-4 py-3 rounded-lg bg-slate-800 border border-slate-600 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 mono text-sm"
+        onkeydown="if(event.key==='Enter') doLogin()"
+      />
+      <button
+        onclick="doLogin()"
+        class="w-full py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-colors"
+      >Connect</button>
+      <p id="loginError" class="text-red-400 text-sm text-center hidden">Invalid token — try again.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════ MAIN APP ═══════════════════════ -->
+<div id="mainApp" class="hidden min-h-screen flex flex-col">
+
+  <!-- ── Header ── -->
+  <header class="sticky top-0 z-40 border-b border-slate-800" style="background:rgba(2,8,23,0.96);backdrop-filter:blur(14px);">
+    <div class="max-w-screen-2xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
+
+      <div class="flex items-center gap-2 mr-4">
+        <span id="statusDot" class="w-3 h-3 rounded-full bg-slate-500 dot-pulse inline-block"></span>
+        <span class="font-bold text-white text-lg">📈 Scalp Engine v4</span>
+        <span id="statusLabel" class="text-slate-400 text-sm mono">Connecting…</span>
+      </div>
+
+      <div class="flex items-center gap-5 flex-1 flex-wrap">
+        <div class="text-center">
+          <div class="text-xs text-slate-500 uppercase tracking-wide">Tick</div>
+          <div id="hdrTickCount" class="mono text-sm font-bold text-white">—</div>
+        </div>
+        <div class="text-center">
+          <div class="text-xs text-slate-500 uppercase tracking-wide">Last Update</div>
+          <div id="hdrLastTick" class="mono text-sm font-bold text-white">—</div>
+        </div>
+        <div class="text-center">
+          <div class="text-xs text-slate-500 uppercase tracking-wide">Daily P/L</div>
+          <div id="hdrDailyPnl" class="mono text-sm font-bold text-slate-400">—</div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="btnRunNow" onclick="runNow()"
+          class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors">
+          ▶ Run Now
+        </button>
+        <button id="btnStratScan" onclick="stratScan()"
+          class="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-sm font-semibold transition-colors">
+          📊 Strategy Scan
+        </button>
+        <button id="btnNewsLock" onclick="toggleNews()"
+          class="px-4 py-2 rounded-lg border border-slate-600 hover:border-slate-400 text-slate-300 text-sm font-semibold transition-colors">
+          📰 News Lock: <span id="newsLockState">OFF</span>
+        </button>
+        <button onclick="doLogout()"
+          class="px-3 py-2 rounded-lg border border-slate-700 hover:border-red-500 text-slate-400 hover:text-red-400 text-sm transition-colors">
+          Logout
+        </button>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- ── Alert Banners ── -->
+  <div id="bannerCircuit" class="hidden border-b border-red-800 px-4 py-2 text-center text-sm font-semibold text-red-200" style="background:rgba(127,29,29,0.55);">
+    🛑 CIRCUIT BREAKER — <span id="bannerCircuitReason"></span>
+  </div>
+  <div id="bannerNews" class="hidden border-b border-yellow-800 px-4 py-2 text-center text-sm font-semibold text-yellow-200" style="background:rgba(113,63,18,0.55);">
+    📰 NEWS LOCK ACTIVE — No new trades
+  </div>
+
+  <!-- ── Main Content ── -->
+  <main class="flex-1 max-w-screen-2xl mx-auto w-full px-4 py-6">
+    <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+
+      <!-- Left: Instruments + Positions -->
+      <div class="xl:col-span-2 space-y-6">
+
+        <section>
+          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Instruments</h2>
+          <div id="instrumentsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div class="text-slate-600 text-sm col-span-full text-center py-10">
+              No data yet — click ▶ Run Now or wait for the next scheduled tick.
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Open Positions</h2>
+          <div class="card rounded-xl overflow-hidden">
+            <div id="positionsTable" class="text-center text-slate-500 p-8">📭 No open positions</div>
+          </div>
+        </section>
+
+      </div>
+
+      <!-- Right: Decision + Governor + Log -->
+      <div class="space-y-6">
+
+        <!-- AI Decision -->
+        <section id="decisionCard">
+          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Last AI Decision</h2>
+          <div class="card rounded-xl p-4 space-y-3">
+            <div class="flex items-center gap-3 flex-wrap">
+              <span id="decAction" class="px-3 py-1 rounded-full text-sm font-bold bg-slate-800 text-slate-400 border border-slate-700">—</span>
+              <span id="decSymbol" class="mono text-white font-bold">—</span>
+              <span id="decStratName" class="text-xs px-2 py-0.5 rounded-full" style="background:rgba(30,41,59,0.8);color:#60a5fa;border:1px solid rgba(96,165,250,0.3);">—</span>
+              <span id="decConfidence" class="text-xs text-slate-400">—</span>
+              <span id="decRiskStatus" class="ml-auto text-xs text-slate-500">—</span>
+            </div>
+            <p id="decReason" class="text-sm text-slate-300 italic leading-relaxed">—</p>
+            <div class="grid grid-cols-4 gap-2 pt-1">
+              <div class="text-center rounded-lg p-2" style="background:rgba(30,41,59,0.6);">
+                <div class="text-xs text-slate-500 mb-1">ENTRY</div>
+                <div id="decEntry" class="mono text-sm text-white font-bold">—</div>
+              </div>
+              <div class="text-center rounded-lg p-2" style="background:rgba(30,41,59,0.6);">
+                <div class="text-xs text-slate-500 mb-1">LOT SIZE</div>
+                <div id="decLot" class="mono text-sm text-white font-bold">—</div>
+              </div>
+              <div class="text-center rounded-lg p-2" style="background:rgba(30,41,59,0.6);">
+                <div class="text-xs text-slate-500 mb-1">STOP LOSS</div>
+                <div id="decSL" class="mono text-sm text-white font-bold">—</div>
+              </div>
+              <div class="text-center rounded-lg p-2" style="background:rgba(30,41,59,0.6);">
+                <div class="text-xs text-slate-500 mb-1">TAKE PROFIT</div>
+                <div id="decTP" class="mono text-sm text-white font-bold">—</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Circuit Breaker -->
+        <section>
+          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Circuit Breaker</h2>
+          <div class="card rounded-xl p-4 space-y-4">
+            <div>
+              <div class="flex justify-between text-xs text-slate-400 mb-1">
+                <span>Trades Today</span>
+                <span class="mono"><span id="govTrades">0</span> / <span id="govMaxTrades">—</span></span>
+              </div>
+              <div class="bg-slate-800 rounded-full h-2">
+                <div id="govTradesBar" class="bar-fill bg-blue-500 h-2 rounded-full" style="width:0%"></div>
+              </div>
+            </div>
+            <div>
+              <div class="flex justify-between text-xs text-slate-400 mb-1">
+                <span>Daily Loss</span>
+                <span class="mono"><span id="govLoss">0.00</span> / <span id="govMaxLoss">—</span></span>
+              </div>
+              <div class="bg-slate-800 rounded-full h-2">
+                <div id="govLossBar" class="bar-fill bg-red-500 h-2 rounded-full" style="width:0%"></div>
+              </div>
+            </div>
+            <div id="govStatus"
+              class="flex items-center justify-between rounded-lg px-4 py-3"
+              style="background:rgba(20,83,45,0.3);border:1px solid rgba(21,128,61,0.4);">
+              <span class="text-green-400 font-semibold text-sm">🟢 Trading Active</span>
+            </div>
+            <div id="govByEpic" class="text-xs text-slate-500 space-y-1">
+              <div class="text-center text-slate-600">No trades recorded today</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Strategy Analysis -->
+        <section id="stratSection" class="hidden">
+          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Strategy Analysis</h2>
+          <div class="card rounded-xl p-3 space-y-2">
+            <div id="stratResults" class="text-xs text-slate-500">
+              <div class="text-center text-slate-600 py-3">Run a Strategy Scan to see results</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Activity Log -->
+        <section>
+          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Activity Log</h2>
+          <div class="card rounded-xl p-3 overflow-y-auto" style="max-height:400px;">
+            <div id="activityLog" class="space-y-0.5 text-xs">
+              <div class="text-slate-600 text-center py-5">No activity yet</div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+// ── State ─────────────────────────────────────────────────────────────────────
+const BASE_URL = '';
+let token = sessionStorage.getItem('brokerToken') || '';
+let newsActive = false;
+let activityHistory = [];
+let lastLoggedTickTime = null;
+let refreshIntervalId = null;
+
+// ── Auth ──────────────────────────────────────────────────────────────────────
+function doLogin() {
+  const t = (document.getElementById('tokenInput').value || '').trim();
+  if (!t) return;
+  token = t;
+  sessionStorage.setItem('brokerToken', t);
+  document.getElementById('loginError').classList.add('hidden');
+  fetchAll();
+}
+
+function doLogout() {
+  token = '';
+  sessionStorage.removeItem('brokerToken');
+  if (refreshIntervalId) { clearInterval(refreshIntervalId); refreshIntervalId = null; }
+  showLogin();
+}
+
+function showLogin() {
+  document.getElementById('loginOverlay').classList.remove('hidden');
+  document.getElementById('mainApp').classList.add('hidden');
+}
+
+function showMain() {
+  document.getElementById('loginOverlay').classList.add('hidden');
+  document.getElementById('mainApp').classList.remove('hidden');
+}
+
+// All authenticated API calls use header: Authorization: Bearer <token>
+async function apiFetch(path, opts) {
+  opts = opts || {};
+  const res = await fetch(BASE_URL + path, Object.assign({}, opts, {
+    headers: Object.assign({
+      'Authorization': 'Bearer ' + token,  // Authorization: Bearer <token>
+      'Content-Type': 'application/json',
+    }, opts.headers || {}),
+  }));
+  if (res.status === 401) {
+    document.getElementById('loginError').classList.remove('hidden');
+    showLogin();
+    throw new Error('Unauthorized');
+  }
+  return res;
+}
+
+// ── Actions ───────────────────────────────────────────────────────────────────
+async function runNow() {
+  const btn = document.getElementById('btnRunNow');
+  btn.disabled = true;
+  btn.textContent = '⏳ Running…';
+  try {
+    const res = await apiFetch('/run', { method: 'POST' });
+    const tickData = await res.json();
+    addActivity(tickData);
+    renderActivityLog();
+    const statusData = await (await apiFetch('/status')).json();
+    updateUI(statusData);
+  } catch (e) {
+    if (e.message !== 'Unauthorized') console.error('runNow:', e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '▶ Run Now';
+  }
+}
+
+async function toggleNews() {
+  const newState = !newsActive;
+  try {
+    const res = await apiFetch('/news-alert', {
+      method: 'POST',
+      body: JSON.stringify({ active: newState }),
+    });
+    const data = await res.json();
+    newsActive = !!data.news_active;
+    updateNewsLockBtn();
+    updateBanners(null, newsActive);
+  } catch (e) {
+    if (e.message !== 'Unauthorized') console.error('toggleNews:', e);
+  }
+}
+
+async function resumeBreaker() {
+  try {
+    await apiFetch('/resume', { method: 'POST' });
+    const data = await (await apiFetch('/status')).json();
+    updateUI(data);
+  } catch (e) {
+    if (e.message !== 'Unauthorized') console.error('resumeBreaker:', e);
+  }
+}
+
+async function stratScan() {
+  const btn = document.getElementById('btnStratScan');
+  btn.disabled = true;
+  btn.textContent = '⏳ Scanning…';
+  try {
+    const res = await apiFetch('/strategies/scan');
+    const data = await res.json();
+    renderStratScan(data);
+  } catch (e) {
+    if (e.message !== 'Unauthorized') console.error('stratScan:', e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📊 Strategy Scan';
+  }
+}
+
+function renderStratScan(data) {
+  const el = document.getElementById('stratResults');
+  const section = document.getElementById('stratSection');
+  section.classList.remove('hidden');
+
+  if (!data || !data.scan || !data.scan.length) {
+    el.innerHTML = '<div class="text-center text-slate-500 py-3">No scan results</div>';
+    return;
+  }
+
+  const scan = data.scan;
+  const best = data.best_overall;
+  const actionable = data.actionable_count || 0;
+
+  var html = '';
+  html += '<div class="flex justify-between text-xs text-slate-400 pb-2 border-b border-slate-700">';
+  html += '<span>Found <span class="text-white font-bold">' + actionable + '</span> actionable setups</span>';
+  if (best) {
+    html += '<span class="text-emerald-400">Best: <span class="mono font-bold">' + best.direction + ' ' + best.epic + '</span> (' + best.confidence + '%)</span>';
+  }
+  html += '</div>';
+
+  for (var i = 0; i < scan.length; i++) {
+    var s = scan[i];
+    if (s.error) {
+      html += '<div class="flex justify-between py-1.5 border-b border-slate-800 text-red-400">';
+      html += '<span class="mono">' + s.epic + '</span><span class="text-red-400">' + s.error + '</span></div>';
+      continue;
+    }
+    var dir = s.direction || 'HOLD';
+    var dirIcon = dir === 'BUY' ? '🟢' : dir === 'SELL' ? '🔴' : '⚫';
+    var dirClr = dir === 'BUY' ? '#4ade80' : dir === 'SELL' ? '#f87171' : '#64748b';
+    var strat = s.strategy || '—';
+    var conf = s.confidence || 0;
+    var divWarn = s.divergence_warning ? ' ⚠️' : '';
+
+    html += '<div class="flex items-center gap-2 py-1.5 border-b border-slate-800 text-xs">';
+    html += '<span class="mono font-bold text-white w-16">' + s.epic + '</span>';
+    html += '<span style="color:' + dirClr + ';font-weight:600;width:44px;">' + dirIcon + ' ' + dir + '</span>';
+    html += '<span style="color:#60a5fa;flex:1;">' + strat + divWarn + '</span>';
+    html += '<span class="mono" style="color:' + (conf >= 70 ? '#4ade80' : conf >= 50 ? '#fbbf24' : '#64748b') + ';">' + conf + '%</span>';
+    if (s.entry) html += '<span class="mono text-slate-400">@' + Number(s.entry).toLocaleString() + '</span>';
+    if (s.stop_loss) html += '<span class="mono text-red-400">SL:' + Number(s.stop_loss).toLocaleString() + '</span>';
+    html += '</div>';
+  }
+
+  el.innerHTML = html;
+}
+
+async function closePosition(dealId, epic) {
+  if (!confirm('Close position on ' + epic + '?')) return;
+  try {
+    const res = await apiFetch('/positions/' + dealId, { method: 'DELETE' });
+    if (res.ok) {
+      const data = await (await apiFetch('/status')).json();
+      updateUI(data);
+    } else {
+      alert('Failed to close position: ' + res.status);
+    }
+  } catch (e) {
+    if (e.message !== 'Unauthorized') console.error('closePosition:', e);
+  }
+}
+
+// ── Data Fetching ─────────────────────────────────────────────────────────────
+async function fetchAll() {
+  try {
+    const res = await apiFetch('/status');
+    const data = await res.json();
+    showMain();
+    updateUI(data);
+    if (!refreshIntervalId) {
+      refreshIntervalId = setInterval(silentRefresh, 5000);
+    }
+  } catch (e) {
+    if (e.message !== 'Unauthorized') console.error('fetchAll:', e);
+  }
+}
+
+async function silentRefresh() {
+  try {
+    const res = await apiFetch('/status');
+    const data = await res.json();
+    updateUI(data);
+  } catch (e) {
+    if (e.message !== 'Unauthorized') console.error('silentRefresh:', e);
+  }
+}
+
+// ── Master UI Update ──────────────────────────────────────────────────────────
+function updateUI(data) {
+  if (!data) return;
+  const gov  = data.governor  || {};
+  const tick = data.last_tick || {};
+
+  newsActive = !!data.news_active;
+  updateNewsLockBtn();
+
+  // Header stats
+  document.getElementById('hdrTickCount').textContent = data.tick_count != null ? data.tick_count : '—';
+
+  const timeStr = tick.time ? new Date(tick.time).toTimeString().slice(0, 8) : '—';
+  document.getElementById('hdrLastTick').textContent = timeStr;
+
+  const pnl    = tick.daily_pnl;
+  const pnlEl  = document.getElementById('hdrDailyPnl');
+  if (pnl != null) {
+    pnlEl.textContent = (pnl >= 0 ? '+' : '') + Number(pnl).toFixed(2);
+    pnlEl.className   = 'mono text-sm font-bold ' + (pnl >= 0 ? 'text-green-400' : 'text-red-400');
+  }
+
+  // Status dot
+  const s     = tick.status || '';
+  const dot   = document.getElementById('statusDot');
+  const label = document.getElementById('statusLabel');
+  if (s === 'ok') {
+    dot.className   = 'w-3 h-3 rounded-full bg-green-500 dot-pulse inline-block';
+    label.textContent = 'Live';
+    label.className = 'text-green-400 text-sm mono';
+  } else if (s === 'paused') {
+    dot.className   = 'w-3 h-3 rounded-full bg-yellow-400 dot-pulse inline-block';
+    label.textContent = 'Paused';
+    label.className = 'text-yellow-400 text-sm mono';
+  } else if (s === 'error') {
+    dot.className   = 'w-3 h-3 rounded-full bg-red-500 dot-pulse inline-block';
+    label.textContent = 'Error';
+    label.className = 'text-red-400 text-sm mono';
+  } else {
+    dot.className   = 'w-3 h-3 rounded-full bg-slate-500 dot-pulse inline-block';
+    label.textContent = s || 'Starting…';
+    label.className = 'text-slate-400 text-sm mono';
+  }
+
+  updateBanners(gov, newsActive);
+
+  const signals       = tick.signals       || {};
+  const selectedSym   = ((tick.ai_decision && tick.ai_decision.symbol) || '').toUpperCase();
+  const finalAction   = (tick.action || '').toUpperCase();
+
+  renderInstruments(signals, selectedSym, finalAction);
+  renderDecision(tick);
+  renderGovernor(gov, tick.daily_pnl);
+  renderPositions(tick.open_positions || []);
+
+  if (tick.status && tick.status !== 'no-run-yet') {
+    addActivity(tick);
+    renderActivityLog();
+  }
+}
+
+// ── Banners ───────────────────────────────────────────────────────────────────
+function updateBanners(gov, newsLock) {
+  const g = gov || {};
+  const circuit = document.getElementById('bannerCircuit');
+  const news    = document.getElementById('bannerNews');
+
+  if (g.tripped) {
+    circuit.classList.remove('hidden');
+    document.getElementById('bannerCircuitReason').textContent = g.trip_reason || 'Limit reached';
+  } else {
+    circuit.classList.add('hidden');
+  }
+
+  newsLock ? news.classList.remove('hidden') : news.classList.add('hidden');
+}
+
+function updateNewsLockBtn() {
+  const stateEl = document.getElementById('newsLockState');
+  const btn     = document.getElementById('btnNewsLock');
+  stateEl.textContent = newsActive ? 'ON' : 'OFF';
+  btn.className = newsActive
+    ? 'px-4 py-2 rounded-lg border border-red-600 text-red-300 text-sm font-semibold transition-colors'
+    : 'px-4 py-2 rounded-lg border border-slate-600 hover:border-slate-400 text-slate-300 text-sm font-semibold transition-colors';
+  btn.style.background = newsActive ? 'rgba(127,29,29,0.35)' : '';
+}
+
+// ── Instruments Grid ──────────────────────────────────────────────────────────
+function renderInstruments(signals, selectedSym, finalAction) {
+  const grid  = document.getElementById('instrumentsGrid');
+  const epics = Object.keys(signals);
+
+  if (!epics.length) {
+    grid.innerHTML = '<div class="text-slate-600 text-sm col-span-full text-center py-10">No signal data — run a tick to populate.</div>';
+    return;
+  }
+
+  grid.innerHTML = epics.map(function(epic) {
+    const s      = signals[epic] || {};
+    const isBuy  = selectedSym === epic && finalAction === 'BUY';
+    const isSell = selectedSym === epic && finalAction === 'SELL';
+
+    const badge = isBuy
+      ? '<span class="px-2 py-0.5 rounded-full text-xs font-bold border" style="background:rgba(20,83,45,0.6);color:#4ade80;border-color:rgba(34,197,94,0.5);">BUY</span>'
+      : isSell
+      ? '<span class="px-2 py-0.5 rounded-full text-xs font-bold border" style="background:rgba(127,29,29,0.6);color:#f87171;border-color:rgba(239,68,68,0.5);">SELL</span>'
+      : '<span class="px-2 py-0.5 rounded-full text-xs font-bold border" style="background:rgba(30,41,59,0.8);color:#94a3b8;border-color:rgba(71,85,105,0.5);">HOLD</span>';
+
+    const adx     = s.adx14;
+    const adxVal  = adx != null ? Number(adx) : null;
+    const adxPct  = adxVal != null ? Math.min(100, adxVal) : 0;
+    const adxTrend = adxVal != null && adxVal >= 25;
+    const adxBg   = adxTrend ? '#22c55e' : '#475569';
+    const adxLbl  = adxVal  != null ? adxVal.toFixed(1) : '—';
+    const adxTag  = adxTrend ? '<span style="color:#4ade80;">✓ Trending</span>' : '<span style="color:#64748b;">(choppy)</span>';
+
+    const rsi     = s.rsi14;
+    const rsiVal  = rsi != null ? Number(rsi) : null;
+    const rsiPct  = rsiVal != null ? Math.min(100, Math.max(0, rsiVal)) : 0;
+    const rsiBg   = rsiVal > 70 ? '#ef4444' : rsiVal < 30 ? '#3b82f6' : '#f59e0b';
+    const rsiLbl  = rsiVal != null ? rsiVal.toFixed(1) : '—';
+    const rsiTag  = rsiVal > 70 ? '<span style="color:#f87171;">⚠ Overbought</span>'
+                  : rsiVal < 30 ? '<span style="color:#60a5fa;">⚠ Oversold</span>' : '';
+
+    const e9 = s.ema9, e21 = s.ema21;
+    const emaBull = e9 != null && e21 != null && Number(e9) > Number(e21);
+    const emaLbl  = emaBull ? '↑ Bullish' : '↓ Bearish';
+    const emaClr  = emaBull ? '#4ade80' : '#f87171';
+
+    const price = s.price, vwap = s.vwap;
+    const aboveVwap = price != null && vwap != null && Number(price) > Number(vwap);
+    const vwapLbl = aboveVwap ? '▲ Above VWAP' : '▼ Below VWAP';
+    const vwapClr = aboveVwap ? '#4ade80' : '#f87171';
+
+    // MACD
+    const macdLine = s.macd_line, macdSig = s.macd_signal;
+    const macdBullCross = s.macd_bullish_cross;
+    const macdBearCross = s.macd_bearish_cross;
+    const macdCrossIcon = macdBullCross ? '🟢' : macdBearCross ? '🔴' : '';
+    const macdCrossLbl = macdBullCross ? ' Bull Cross' : macdBearCross ? ' Bear Cross' : '';
+    const macdCrossClr = macdBullCross ? '#4ade80' : macdBearCross ? '#f87171' : '#475569';
+    const macdZero = macdLine != null ? (Number(macdLine) > 0 ? '▲ Above 0' : '▼ Below 0') : '—';
+    const macdZeroClr = macdLine != null && Number(macdLine) > 0 ? '#4ade80' : '#f87171';
+
+    const priceStr = price != null ? Number(price).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 6}) : '—';
+    const slStr    = s.sl_distance != null ? Number(s.sl_distance).toFixed(4) : '—';
+    const tpStr    = s.tp_distance != null ? Number(s.tp_distance).toFixed(4) : '—';
+
+    const glowClass = isBuy ? 'glow-buy' : isSell ? 'glow-sell' : '';
+
+    return '<div class="card rounded-xl p-4 space-y-3 transition-all ' + glowClass + '">' +
+      '<div class="flex items-start justify-between">' +
+        '<div>' +
+          '<div class="text-xs text-slate-500 font-semibold uppercase tracking-wider">' + epic + '</div>' +
+          '<div class="mono text-xl font-bold text-white">' + priceStr + '</div>' +
+        '</div>' +
+        badge +
+      '</div>' +
+      '<div>' +
+        '<div class="flex justify-between text-xs mb-1">' +
+          '<span class="text-slate-400">ADX <span class="mono">' + adxLbl + '</span></span>' +
+          adxTag +
+        '</div>' +
+        '<div class="bg-slate-800 rounded-full h-1.5">' +
+          '<div class="bar-fill h-1.5 rounded-full" style="width:' + adxPct + '%;background:' + adxBg + ';"></div>' +
+        '</div>' +
+      '</div>' +
+      '<div>' +
+        '<div class="flex justify-between text-xs mb-1">' +
+          '<span class="text-slate-400">RSI <span class="mono">' + rsiLbl + '</span></span>' +
+          rsiTag +
+        '</div>' +
+        '<div class="bg-slate-800 rounded-full h-1.5">' +
+          '<div class="bar-fill h-1.5 rounded-full" style="width:' + rsiPct + '%;background:' + rsiBg + ';"></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="flex gap-3 text-xs flex-wrap">' +
+        '<span style="color:' + emaClr + ';">' + emaLbl + '</span>' +
+        '<span style="color:#334155;">|</span>' +
+        '<span style="color:' + vwapClr + ';">' + vwapLbl + '</span>' +
+        '<span style="color:#334155;">|</span>' +
+        '<span style="color:' + macdZeroClr + ';">MACD ' + macdZero + '</span>' +
+        (macdCrossIcon ? '<span style="color:' + macdCrossClr + ';">' + macdCrossIcon + macdCrossLbl + '</span>' : '') +
+      '</div>' +
+      '<div class="flex gap-4 text-xs text-slate-400 pt-2 border-t border-slate-800">' +
+        '<span>MACD: <span class="mono" style="color:#94a3b8;">' + (macdLine != null ? Number(macdLine).toFixed(2) : '—') + '</span></span>' +
+        '<span>Signal: <span class="mono" style="color:#94a3b8;">' + (macdSig != null ? Number(macdSig).toFixed(2) : '—') + '</span></span>' +
+        '<span>SL: <span class="mono" style="color:#f87171;">' + slStr + '</span></span>' +
+        '<span>TP: <span class="mono" style="color:#4ade80;">' + tpStr + '</span></span>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+}
+
+// ── AI Decision Panel ─────────────────────────────────────────────────────────
+function renderDecision(tick) {
+  const dec    = tick.ai_decision || {};
+  const action = (tick.action || dec.action || 'HOLD').toUpperCase();
+  const symbol = (dec.symbol && dec.symbol !== 'NONE') ? dec.symbol : (tick.symbol || '—');
+  const reason = tick.reason || dec.reasoning || '—';
+  const rs     = dec.risk_status || '—';
+  const ed     = dec.execution_details || {};
+  const strat  = dec.strategy || '—';
+  const conf   = dec.confidence != null ? dec.confidence + '/100' : '—';
+  const entry  = dec.entry || ed.entry_price || '—';
+
+  const badges = {
+    BUY:   'background:rgba(20,83,45,0.6);color:#4ade80;border:1px solid rgba(34,197,94,0.5);',
+    SELL:  'background:rgba(127,29,29,0.6);color:#f87171;border:1px solid rgba(239,68,68,0.5);',
+    HOLD:  'background:rgba(30,41,59,0.8);color:#94a3b8;border:1px solid rgba(71,85,105,0.5);',
+    CLOSE: 'background:rgba(124,45,18,0.6);color:#fb923c;border:1px solid rgba(249,115,22,0.5);',
+  };
+
+  const el = document.getElementById('decAction');
+  el.textContent = action;
+  el.setAttribute('style', 'padding:2px 12px;border-radius:9999px;font-size:0.875rem;font-weight:700;' + (badges[action] || badges['HOLD']));
+
+  document.getElementById('decSymbol').textContent       = symbol || '—';
+  document.getElementById('decStratName').textContent    = strat !== '—' ? strat : '';
+  document.getElementById('decConfidence').textContent   = conf !== '—' ? 'Conf: ' + conf : '';
+  document.getElementById('decReason').textContent       = reason;
+  document.getElementById('decRiskStatus').textContent   = rs;
+  document.getElementById('decEntry').textContent        = entry;
+  document.getElementById('decLot').textContent          = ed.lot_size  != null ? ed.lot_size  : '—';
+  document.getElementById('decSL').textContent           = ed.stop_loss != null ? ed.stop_loss : '—';
+  document.getElementById('decTP').textContent           = ed.take_profit != null ? ed.take_profit : '—';
+}
+
+// ── Circuit Breaker Panel ─────────────────────────────────────────────────────
+function renderGovernor(gov, dailyPnl) {
+  if (!gov) return;
+
+  const trades   = gov.trades_today    || 0;
+  const maxT     = gov.max_trades_per_day || 0;
+  const maxLoss  = gov.max_daily_loss  || 0;
+  const pnl      = dailyPnl != null ? Number(dailyPnl) : 0;
+  const lossAmt  = Math.abs(Math.min(0, pnl));
+
+  document.getElementById('govTrades').textContent  = trades;
+  document.getElementById('govMaxTrades').textContent = maxT || '—';
+  document.getElementById('govLoss').textContent    = lossAmt.toFixed(2);
+  document.getElementById('govMaxLoss').textContent = maxLoss || '—';
+
+  const tradePct = maxT  > 0 ? Math.min(100, (trades   / maxT)   * 100) : 0;
+  const lossPct  = maxLoss > 0 ? Math.min(100, (lossAmt / maxLoss) * 100) : 0;
+
+  document.getElementById('govTradesBar').style.width = tradePct + '%';
+  document.getElementById('govLossBar').style.width   = lossPct  + '%';
+
+  // Loss bar turns red when approaching limit
+  document.getElementById('govLossBar').style.background = lossPct > 75 ? '#dc2626' : '#ef4444';
+
+  const statusEl = document.getElementById('govStatus');
+  if (gov.tripped) {
+    statusEl.style.cssText = 'background:rgba(127,29,29,0.35);border:1px solid rgba(185,28,28,0.4);';
+    statusEl.innerHTML = '<span style="color:#f87171;font-weight:600;font-size:0.875rem;">🛑 TRIPPED — ' + (gov.trip_reason || '') + '</span>' +
+      '<button onclick="resumeBreaker()" style="margin-left:8px;padding:2px 10px;border-radius:6px;background:#b91c1c;color:#fff;font-size:0.75rem;font-weight:600;cursor:pointer;">Resume</button>';
+  } else {
+    statusEl.style.cssText = 'background:rgba(20,83,45,0.3);border:1px solid rgba(21,128,61,0.4);';
+    statusEl.innerHTML = '<span style="color:#4ade80;font-weight:600;font-size:0.875rem;">🟢 Trading Active</span>';
+  }
+
+  const byEpic = gov.trades_by_epic || {};
+  const keys   = Object.keys(byEpic);
+  const epicEl = document.getElementById('govByEpic');
+  if (keys.length) {
+    epicEl.innerHTML = keys.map(function(k) {
+      return '<div style="display:flex;justify-content:space-between;"><span class="mono">' + k + '</span><span>' + byEpic[k] + ' trade' + (byEpic[k] !== 1 ? 's' : '') + '</span></div>';
+    }).join('');
+  } else {
+    epicEl.innerHTML = '<div style="text-align:center;color:#475569;">No trades recorded today</div>';
+  }
+}
+
+// ── Open Positions Table ──────────────────────────────────────────────────────
+function renderPositions(positions) {
+  const el = document.getElementById('positionsTable');
+  if (!positions || !positions.length) {
+    el.innerHTML = '<div style="text-align:center;color:#64748b;padding:2rem;">📭 No open positions</div>';
+    return;
+  }
+
+  var rows = positions.map(function(p) {
+    const dir    = (p.direction || '').toUpperCase();
+    const pl     = p.current_profit;
+    const plStr  = pl != null ? (pl >= 0 ? '+' : '') + Number(pl).toFixed(2) : '—';
+    const plClr  = pl > 0 ? '#4ade80' : pl < 0 ? '#f87171' : '#94a3b8';
+    const dirClr = dir === 'BUY' ? '#4ade80' : '#f87171';
+    return '<tr style="border-bottom:1px solid rgba(51,65,85,0.4);">' +
+      '<td style="padding:10px 16px;font-weight:600;color:#fff;font-family:\'JetBrains Mono\',monospace;">' + (p.epic || '—') + '</td>' +
+      '<td style="padding:10px 16px;font-weight:700;color:' + dirClr + ';">' + dir + '</td>' +
+      '<td style="padding:10px 16px;text-align:right;color:#cbd5e1;font-family:\'JetBrains Mono\',monospace;">' + (p.size || '—') + '</td>' +
+      '<td style="padding:10px 16px;text-align:right;color:#cbd5e1;font-family:\'JetBrains Mono\',monospace;">' + (p.entry_price || '—') + '</td>' +
+      '<td style="padding:10px 16px;text-align:right;font-weight:700;color:' + plClr + ';font-family:\'JetBrains Mono\',monospace;">' + plStr + '</td>' +
+      '<td style="padding:10px 16px;text-align:right;">' +
+        '<button onclick="closePosition(\'' + (p.deal_id || '') + '\',\'' + (p.epic || '') + '\')" ' +
+        'style="padding:2px 8px;border-radius:4px;background:#1e293b;color:#94a3b8;font-size:0.75rem;cursor:pointer;" ' +
+        'onmouseover="this.style.background=\'#7f1d1d\';this.style.color=\'#fca5a5\';" ' +
+        'onmouseout="this.style.background=\'#1e293b\';this.style.color=\'#94a3b8\';">✕ Close</button>' +
+      '</td>' +
+    '</tr>';
+  }).join('');
+
+  el.innerHTML = '<table style="width:100%;font-size:0.875rem;border-collapse:collapse;">' +
+    '<thead><tr style="border-bottom:1px solid rgba(51,65,85,0.6);font-size:0.7rem;color:#64748b;">' +
+    '<th style="text-align:left;padding:8px 16px;">Epic</th>' +
+    '<th style="text-align:left;padding:8px 16px;">Direction</th>' +
+    '<th style="text-align:right;padding:8px 16px;">Size</th>' +
+    '<th style="text-align:right;padding:8px 16px;">Entry</th>' +
+    '<th style="text-align:right;padding:8px 16px;">P/L</th>' +
+    '<th style="padding:8px 16px;"></th>' +
+    '</tr></thead>' +
+    '<tbody>' + rows + '</tbody>' +
+    '</table>';
+}
+
+// ── Activity Log ──────────────────────────────────────────────────────────────
+function addActivity(tick) {
+  if (!tick || !tick.time) return;
+  if (tick.time === lastLoggedTickTime) return;
+  lastLoggedTickTime = tick.time;
+
+  const action = (tick.action || 'HOLD').toUpperCase();
+  const status = tick.status || '';
+  const sym    = (tick.ai_decision && tick.ai_decision.symbol) ? tick.ai_decision.symbol : '—';
+  const reason = (tick.reason || (tick.ai_decision && tick.ai_decision.reasoning) || '').slice(0, 80);
+  const t      = new Date(tick.time).toTimeString().slice(0, 8);
+
+  activityHistory.unshift({ time: t, action: action, status: status, symbol: sym, reason: reason });
+  if (activityHistory.length > 15) activityHistory.length = 15;
+}
+
+function renderActivityLog() {
+  const el = document.getElementById('activityLog');
+  if (!activityHistory.length) {
+    el.innerHTML = '<div style="color:#475569;text-align:center;padding:1.25rem;">No activity yet</div>';
+    return;
+  }
+
+  const icons  = { BUY: '🟢', SELL: '🔴', CLOSE: '🟠', HOLD: '⚫', PAUSED: '🟡' };
+  const colors = { BUY: '#86efac', SELL: '#fca5a5', CLOSE: '#fdba74', PAUSED: '#fde047', HOLD: '#64748b' };
+
+  el.innerHTML = activityHistory.map(function(a) {
+    const key   = a.status === 'paused' ? 'PAUSED' : a.action;
+    const icon  = icons[key]  || '⚫';
+    const color = colors[key] || '#64748b';
+    return '<div style="display:flex;gap:6px;padding:4px 0;border-bottom:1px solid rgba(51,65,85,0.3);align-items:baseline;">' +
+      '<span style="font-family:\'JetBrains Mono\',monospace;color:#334155;white-space:nowrap;font-size:0.7rem;">' + a.time + '</span>' +
+      '<span>' + icon + '</span>' +
+      '<span style="font-weight:600;color:' + color + ';font-size:0.75rem;">' + a.action + '</span>' +
+      '<span style="font-family:\'JetBrains Mono\',monospace;color:#64748b;font-size:0.7rem;">' + a.symbol + '</span>' +
+      '<span style="color:#475569;font-size:0.7rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">' + a.reason + '</span>' +
+    '</div>';
+  }).join('');
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+if (token) {
+  fetchAll();
+} else {
+  showLogin();
+}
+</script>
+</body>
+</html>
