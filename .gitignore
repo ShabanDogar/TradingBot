@@ -40,3 +40,7 @@ _deploy_guide.md
 
 # Phase docs (deployment doesn't need them)
 phase*.md
+
+# Large binaries — use Git LFS or exclude entirely
+gh-cli/
+*.exe
