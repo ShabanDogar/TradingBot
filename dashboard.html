@@ -3,57 +3,101 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Scalp Engine v4</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <title>Scalp Engine v4 — Control Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Outfit', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          }
+        }
+      }
+    }
+  </script>
   <style>
-    body { font-family: 'Inter', sans-serif; background: #020817; color: #e2e8f0; }
-    .mono { font-family: 'JetBrains Mono', monospace; }
+    body {
+      background: radial-gradient(circle at 10% 20%, rgba(16, 185, 129, 0.04) 0%, transparent 40%), 
+                  radial-gradient(circle at 90% 80%, rgba(59, 130, 246, 0.04) 0%, transparent 40%), 
+                  #030712;
+      color: #f3f4f6;
+    }
 
     @keyframes pulse-dot {
       0%, 100% { opacity: 1; transform: scale(1); }
-      50%       { opacity: 0.5; transform: scale(1.25); }
+      50%       { opacity: 0.4; transform: scale(1.15); }
     }
-    .dot-pulse { animation: pulse-dot 1.5s ease-in-out infinite; }
-
-    .bar-fill { transition: width 0.5s ease; }
+    .dot-pulse { animation: pulse-dot 2s ease-in-out infinite; }
 
     .card {
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(51, 65, 85, 0.55);
-      backdrop-filter: blur(10px);
+      background: rgba(17, 24, 39, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
     }
-    .glow-buy  { border-color: rgba(34,197,94,0.55) !important; box-shadow: 0 0 22px rgba(34,197,94,0.14); }
-    .glow-sell { border-color: rgba(239,68,68,0.55) !important; box-shadow: 0 0 22px rgba(239,68,68,0.14); }
+    .card:hover {
+      border-color: rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 40px 0 rgba(0, 0, 0, 0.4);
+    }
 
-    ::-webkit-scrollbar { width: 5px; height: 5px; }
-    ::-webkit-scrollbar-track  { background: #0f172a; }
-    ::-webkit-scrollbar-thumb  { background: #334155; border-radius: 4px; }
+    .glow-buy  { 
+      border-color: rgba(16, 185, 129, 0.4) !important; 
+      box-shadow: 0 0 20px rgba(16, 185, 129, 0.15) !important; 
+    }
+    .glow-sell { 
+      border-color: rgba(239, 68, 68, 0.4) !important; 
+      box-shadow: 0 0 20px rgba(239, 68, 68, 0.15) !important; 
+    }
+
+    .glass-input {
+      background: rgba(31, 41, 55, 0.5);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: all 0.3s ease;
+    }
+    .glass-input:focus {
+      border-color: rgba(59, 130, 246, 0.5);
+      background: rgba(31, 41, 55, 0.8);
+      box-shadow: 0 0 12px rgba(59, 130, 246, 0.25);
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track  { background: #030712; }
+    ::-webkit-scrollbar-thumb  { background: #1f2937; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #374151; }
   </style>
 </head>
-<body class="min-h-screen">
+<body class="min-h-screen font-sans antialiased">
 
 <!-- ═══════════════════════ LOGIN OVERLAY ═══════════════════════ -->
-<div id="loginOverlay" class="fixed inset-0 z-50 flex items-center justify-center" style="background:#020817;">
-  <div class="card rounded-2xl p-8 w-full max-w-sm shadow-2xl">
-    <div class="text-center mb-6">
-      <div class="text-4xl mb-2">📈</div>
-      <h1 class="text-2xl font-bold text-white">Scalp Engine v4</h1>
-      <p class="text-slate-400 text-sm mt-1">Enter your broker token to continue</p>
+<div id="loginOverlay" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#030712]">
+  <div class="card rounded-2xl p-8 w-full max-w-md border border-slate-800">
+    <div class="text-center mb-8">
+      <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 to-emerald-500 text-3xl mb-4 shadow-lg shadow-blue-500/10">📈</div>
+      <h1 class="text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-slate-400">Scalp Engine v4</h1>
+      <p class="text-slate-400 text-sm mt-2 font-light">Secure Broker Access Authentication</p>
     </div>
-    <div class="space-y-4">
-      <input
-        type="password"
-        id="tokenInput"
-        placeholder="BROKER_TOKEN"
-        class="w-full px-4 py-3 rounded-lg bg-slate-800 border border-slate-600 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 mono text-sm"
-        onkeydown="if(event.key==='Enter') doLogin()"
-      />
+    <div class="space-y-5">
+      <div>
+        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Broker Authorization Token</label>
+        <input
+          type="password"
+          id="tokenInput"
+          placeholder="Enter BROKER_TOKEN"
+          class="w-full px-4 py-3.5 rounded-xl text-white placeholder-slate-500 focus:outline-none glass-input mono text-sm"
+          onkeydown="if(event.key==='Enter') doLogin()"
+        />
+      </div>
       <button
         onclick="doLogin()"
-        class="w-full py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-colors"
-      >Connect</button>
-      <p id="loginError" class="text-red-400 text-sm text-center hidden">Invalid token — try again.</p>
+        class="w-full py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold shadow-lg shadow-blue-500/20 hover:shadow-blue-500/30 hover:scale-[1.01] active:scale-[0.99] transition-all duration-200"
+      >
+        Establish Connection
+      </button>
+      <p id="loginError" class="text-red-400 text-xs font-medium text-center hidden">⚠️ Authorization failed — invalid credentials.</p>
     </div>
   </div>
 </div>
@@ -62,45 +106,54 @@
 <div id="mainApp" class="hidden min-h-screen flex flex-col">
 
   <!-- ── Header ── -->
-  <header class="sticky top-0 z-40 border-b border-slate-800" style="background:rgba(2,8,23,0.96);backdrop-filter:blur(14px);">
-    <div class="max-w-screen-2xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
+  <header class="sticky top-0 z-40 border-b border-white/5" style="background:rgba(3,7,18,0.85);backdrop-filter:blur(20px);">
+    <div class="max-w-screen-2xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
 
-      <div class="flex items-center gap-2 mr-4">
-        <span id="statusDot" class="w-3 h-3 rounded-full bg-slate-500 dot-pulse inline-block"></span>
-        <span class="font-bold text-white text-lg">📈 Scalp Engine v4</span>
-        <span id="statusLabel" class="text-slate-400 text-sm mono">Connecting…</span>
-      </div>
-
-      <div class="flex items-center gap-5 flex-1 flex-wrap">
-        <div class="text-center">
-          <div class="text-xs text-slate-500 uppercase tracking-wide">Tick</div>
-          <div id="hdrTickCount" class="mono text-sm font-bold text-white">—</div>
-        </div>
-        <div class="text-center">
-          <div class="text-xs text-slate-500 uppercase tracking-wide">Last Update</div>
-          <div id="hdrLastTick" class="mono text-sm font-bold text-white">—</div>
-        </div>
-        <div class="text-center">
-          <div class="text-xs text-slate-500 uppercase tracking-wide">Daily P/L</div>
-          <div id="hdrDailyPnl" class="mono text-sm font-bold text-slate-400">—</div>
+      <div class="flex items-center gap-3">
+        <span id="statusDot" class="w-3.5 h-3.5 rounded-full bg-slate-500 dot-pulse"></span>
+        <div>
+          <h1 class="font-bold text-white text-lg tracking-tight flex items-center gap-2">
+            Scalp Engine <span class="text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 font-medium">v4.0.0</span>
+          </h1>
+          <span id="statusLabel" class="text-slate-500 text-xs font-semibold uppercase tracking-wider mono">Connecting…</span>
         </div>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-6 flex-wrap sm:flex-nowrap">
+        <div class="px-4 py-1.5 rounded-xl bg-slate-900/40 border border-white/5 text-center">
+          <div class="text-[10px] text-slate-500 uppercase tracking-widest font-semibold">Scheduled Ticks</div>
+          <div id="hdrTickCount" class="mono text-base font-bold text-white">—</div>
+        </div>
+        <div class="px-4 py-1.5 rounded-xl bg-slate-900/40 border border-white/5 text-center">
+          <div class="text-[10px] text-slate-500 uppercase tracking-widest font-semibold">Last Update</div>
+          <div id="hdrLastTick" class="mono text-base font-bold text-white">—</div>
+        </div>
+        <div class="px-4 py-1.5 rounded-xl bg-slate-900/40 border border-white/5 text-center">
+          <div class="text-[10px] text-slate-500 uppercase tracking-widest font-semibold">Daily P/L</div>
+          <div id="hdrDailyPnl" class="mono text-base font-bold text-slate-400">—</div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <!-- Bot mode status indicator -->
+        <button id="btnModeToggle" onclick="toggleMode()"
+          class="px-4 py-2 rounded-xl text-xs font-bold transition-all hover:scale-[1.02] active:scale-[0.98] duration-200">
+          🤖 Mode: <span id="botModeLabel">AUTO</span>
+        </button>
         <button id="btnRunNow" onclick="runNow()"
-          class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors">
+          class="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-lg shadow-blue-500/10 hover:shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200">
           ▶ Run Now
         </button>
         <button id="btnStratScan" onclick="stratScan()"
-          class="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-sm font-semibold transition-colors">
+          class="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold shadow-lg shadow-emerald-500/10 hover:shadow-emerald-500/20 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200">
           📊 Strategy Scan
         </button>
         <button id="btnNewsLock" onclick="toggleNews()"
-          class="px-4 py-2 rounded-lg border border-slate-600 hover:border-slate-400 text-slate-300 text-sm font-semibold transition-colors">
+          class="px-4 py-2 rounded-xl text-xs font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] duration-200">
           📰 News Lock: <span id="newsLockState">OFF</span>
         </button>
         <button onclick="doLogout()"
-          class="px-3 py-2 rounded-lg border border-slate-700 hover:border-red-500 text-slate-400 hover:text-red-400 text-sm transition-colors">
+          class="px-4 py-2 rounded-xl border border-white/5 hover:border-red-500/30 text-slate-400 hover:text-red-400 text-xs font-medium hover:bg-red-950/10 transition-all duration-200">
           Logout
         </button>
       </div>
@@ -109,123 +162,184 @@
   </header>
 
   <!-- ── Alert Banners ── -->
-  <div id="bannerCircuit" class="hidden border-b border-red-800 px-4 py-2 text-center text-sm font-semibold text-red-200" style="background:rgba(127,29,29,0.55);">
-    🛑 CIRCUIT BREAKER — <span id="bannerCircuitReason"></span>
+  <div id="bannerCircuit" class="hidden border-b border-red-950 px-6 py-2.5 text-center text-xs font-bold text-red-200 flex items-center justify-center gap-2" style="background:rgba(127,29,29,0.45);backdrop-filter:blur(8px);">
+    <span>🛑 CIRCUIT BREAKER TRIPPED — <span id="bannerCircuitReason"></span></span>
   </div>
-  <div id="bannerNews" class="hidden border-b border-yellow-800 px-4 py-2 text-center text-sm font-semibold text-yellow-200" style="background:rgba(113,63,18,0.55);">
-    📰 NEWS LOCK ACTIVE — No new trades
+  <div id="bannerNews" class="hidden border-b border-amber-950 px-6 py-2.5 text-center text-xs font-bold text-amber-200 flex items-center justify-center gap-2" style="background:rgba(113,63,18,0.45);backdrop-filter:blur(8px);">
+    <span>📰 NEWS LOCK ACTIVE — Live trades temporarily suspended</span>
+  </div>
+  <div id="bannerLossCooldown" class="hidden border-b border-orange-950 px-6 py-2.5 text-center text-xs font-bold text-orange-200 flex items-center justify-center gap-2" style="background:rgba(194,65,12,0.45);backdrop-filter:blur(8px);">
+    <span>⚠️ LOSS RECOVERY COOLDOWN ACTIVE — Auto-execution paused. Re-enabling in <span id="cooldownCountdown" class="mono text-white font-extrabold underline"></span></span>
+  </div>
+  <div id="bannerRecovery" class="hidden border-b border-amber-950 px-6 py-2.5 text-center text-xs font-bold text-amber-200 flex items-center justify-center gap-2" style="background:rgba(217,119,6,0.35);backdrop-filter:blur(8px);">
+    <span>⚠️ RECOVERY MODE ACTIVE (85% Conf Req) — Next trade requires 85%+ confidence</span>
   </div>
 
   <!-- ── Main Content ── -->
-  <main class="flex-1 max-w-screen-2xl mx-auto w-full px-4 py-6">
-    <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+  <main class="flex-1 max-w-screen-2xl mx-auto w-full px-6 py-8">
+    <div class="grid grid-cols-1 xl:grid-cols-3 gap-8">
 
       <!-- Left: Instruments + Positions -->
-      <div class="xl:col-span-2 space-y-6">
+      <div class="xl:col-span-2 space-y-8">
 
+        <!-- Instruments Grid Section -->
         <section>
-          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Instruments</h2>
-          <div id="instrumentsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div class="text-slate-600 text-sm col-span-full text-center py-10">
-              No data yet — click ▶ Run Now or wait for the next scheduled tick.
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-slate-400 text-xs font-bold uppercase tracking-widest flex items-center gap-2">
+              <span class="w-1.5 h-1.5 bg-blue-500 rounded-full"></span> Scanned Instruments
+            </h2>
+            <span class="text-[10px] text-slate-500 mono" id="instrumentsCount">0 monitored</span>
+          </div>
+          <div id="instrumentsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div class="card rounded-xl text-slate-500 text-sm col-span-full text-center py-16 border-dashed border-2 border-slate-800">
+              No data available — Click <strong class="text-slate-300">▶ Run Now</strong> or wait for next execution cycle.
             </div>
           </div>
         </section>
 
+        <!-- Open Positions Section -->
         <section>
-          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Open Positions</h2>
-          <div class="card rounded-xl overflow-hidden">
-            <div id="positionsTable" class="text-center text-slate-500 p-8">📭 No open positions</div>
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-slate-400 text-xs font-bold uppercase tracking-widest flex items-center gap-2">
+              <span class="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span> Live Positions
+            </h2>
+            <span class="text-[10px] text-slate-500 mono" id="positionsCount">0 open</span>
+          </div>
+          <div class="card rounded-2xl overflow-hidden border border-white/5">
+            <div id="positionsTable" class="text-center text-slate-500 p-12">
+              📭 No open positions on account
+            </div>
           </div>
         </section>
 
       </div>
 
       <!-- Right: Decision + Governor + Log -->
-      <div class="space-y-6">
+      <div class="space-y-8">
 
-        <!-- AI Decision -->
+        <!-- AI Decision Panel -->
         <section id="decisionCard">
-          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Last AI Decision</h2>
-          <div class="card rounded-xl p-4 space-y-3">
-            <div class="flex items-center gap-3 flex-wrap">
-              <span id="decAction" class="px-3 py-1 rounded-full text-sm font-bold bg-slate-800 text-slate-400 border border-slate-700">—</span>
-              <span id="decSymbol" class="mono text-white font-bold">—</span>
-              <span id="decStratName" class="text-xs px-2 py-0.5 rounded-full" style="background:rgba(30,41,59,0.8);color:#60a5fa;border:1px solid rgba(96,165,250,0.3);">—</span>
-              <span id="decConfidence" class="text-xs text-slate-400">—</span>
-              <span id="decRiskStatus" class="ml-auto text-xs text-slate-500">—</span>
+          <h2 class="text-slate-400 text-xs font-bold uppercase tracking-widest mb-4 flex items-center gap-2">
+            <span class="w-1.5 h-1.5 bg-indigo-500 rounded-full"></span> Primary Execution Decision
+          </h2>
+          <div class="card rounded-2xl p-6 space-y-4 border border-white/5">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="decAction" class="px-3 py-1 rounded-xl text-xs font-bold border border-slate-700 bg-slate-850 text-slate-400">—</span>
+              <span id="decSymbol" class="mono text-white font-extrabold text-sm tracking-tight">—</span>
+              <span id="decStratName" class="text-[10px] px-2 py-0.5 rounded-lg font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">—</span>
+              <span id="decConfidence" class="text-xs text-slate-400 font-semibold">—</span>
+              <span id="decRiskStatus" class="ml-auto text-[10px] text-slate-500 font-medium">—</span>
             </div>
-            <p id="decReason" class="text-sm text-slate-300 italic leading-relaxed">—</p>
-            <div class="grid grid-cols-4 gap-2 pt-1">
-              <div class="text-center rounded-lg p-2" style="background:rgba(30,41,59,0.6);">
-                <div class="text-xs text-slate-500 mb-1">ENTRY</div>
+            
+            <!-- Timeframe confirmation status display -->
+            <div id="decTfRow" class="hidden flex items-center gap-2 text-xs border-t border-b border-white/5 py-2">
+              <span class="text-slate-500">MTF Confirmation:</span>
+              <span id="decTfStatus" class="mono font-bold text-slate-350"></span>
+            </div>
+
+            <p id="decReason" class="text-sm text-slate-300 italic leading-relaxed font-light font-sans">—</p>
+            
+            <div class="grid grid-cols-2 gap-3 pt-1">
+              <div class="rounded-xl p-3 bg-slate-900/50 border border-white/5">
+                <div class="text-[10px] text-slate-500 font-semibold mb-0.5">ENTRY PRICE</div>
                 <div id="decEntry" class="mono text-sm text-white font-bold">—</div>
               </div>
-              <div class="text-center rounded-lg p-2" style="background:rgba(30,41,59,0.6);">
-                <div class="text-xs text-slate-500 mb-1">LOT SIZE</div>
+              <div class="rounded-xl p-3 bg-slate-900/50 border border-white/5">
+                <div class="text-[10px] text-slate-500 font-semibold mb-0.5">POSITION SIZE</div>
                 <div id="decLot" class="mono text-sm text-white font-bold">—</div>
               </div>
-              <div class="text-center rounded-lg p-2" style="background:rgba(30,41,59,0.6);">
-                <div class="text-xs text-slate-500 mb-1">STOP LOSS</div>
-                <div id="decSL" class="mono text-sm text-white font-bold">—</div>
+              <div class="rounded-xl p-3 bg-slate-900/50 border border-white/5">
+                <div class="text-[10px] text-red-500/70 font-semibold mb-0.5">STOP LOSS</div>
+                <div id="decSL" class="mono text-sm text-red-400 font-bold">—</div>
               </div>
-              <div class="text-center rounded-lg p-2" style="background:rgba(30,41,59,0.6);">
-                <div class="text-xs text-slate-500 mb-1">TAKE PROFIT</div>
-                <div id="decTP" class="mono text-sm text-white font-bold">—</div>
+              <div class="rounded-xl p-3 bg-slate-900/50 border border-white/5">
+                <div class="text-[10px] text-emerald-500/70 font-semibold mb-0.5">TAKE PROFIT</div>
+                <div id="decTP" class="mono text-sm text-emerald-400 font-bold">—</div>
               </div>
+            </div>
+            
+            <!-- Alternatives Considered display -->
+            <div id="decAltsRow" class="hidden text-xs text-slate-500 pt-1">
+              <span>Alternatives Considered: </span>
+              <span id="decAlternatives" class="mono text-slate-400 font-semibold"></span>
             </div>
           </div>
         </section>
 
-        <!-- Circuit Breaker -->
+        <!-- Risk Governor & Circuit Breaker -->
         <section>
-          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Circuit Breaker</h2>
-          <div class="card rounded-xl p-4 space-y-4">
+          <h2 class="text-slate-400 text-xs font-bold uppercase tracking-widest mb-4 flex items-center gap-2">
+            <span class="w-1.5 h-1.5 bg-red-500 rounded-full"></span> Risk Governor Dashboard
+          </h2>
+          <div class="card rounded-2xl p-6 space-y-4 border border-white/5">
+            <!-- Hourly trades tracking -->
             <div>
-              <div class="flex justify-between text-xs text-slate-400 mb-1">
-                <span>Trades Today</span>
-                <span class="mono"><span id="govTrades">0</span> / <span id="govMaxTrades">—</span></span>
+              <div class="flex justify-between text-xs text-slate-400 mb-1.5">
+                <span>Trades This Clock-Hour</span>
+                <span class="mono font-semibold"><span id="govTradesHour">0</span> / <span id="govMaxTradesHour">1</span></span>
               </div>
-              <div class="bg-slate-800 rounded-full h-2">
+              <div class="bg-slate-900 rounded-full h-2 overflow-hidden border border-white/5">
+                <div id="govTradesHourBar" class="bar-fill bg-indigo-500 h-2 rounded-full" style="width:0%"></div>
+              </div>
+            </div>
+
+            <!-- Daily trades tracking -->
+            <div>
+              <div class="flex justify-between text-xs text-slate-400 mb-1.5">
+                <span>Daily Trades Executed</span>
+                <span class="mono font-semibold"><span id="govTrades">0</span> / <span id="govMaxTrades">—</span></span>
+              </div>
+              <div class="bg-slate-900 rounded-full h-2 overflow-hidden border border-white/5">
                 <div id="govTradesBar" class="bar-fill bg-blue-500 h-2 rounded-full" style="width:0%"></div>
               </div>
             </div>
+
+            <!-- Daily drawdown limit -->
             <div>
-              <div class="flex justify-between text-xs text-slate-400 mb-1">
-                <span>Daily Loss</span>
-                <span class="mono"><span id="govLoss">0.00</span> / <span id="govMaxLoss">—</span></span>
+              <div class="flex justify-between text-xs text-slate-400 mb-1.5">
+                <span>Daily Realized Drawdown</span>
+                <span class="mono font-semibold">$<span id="govLoss">0.00</span> / $<span id="govMaxLoss">—</span></span>
               </div>
-              <div class="bg-slate-800 rounded-full h-2">
+              <div class="bg-slate-900 rounded-full h-2 overflow-hidden border border-white/5">
                 <div id="govLossBar" class="bar-fill bg-red-500 h-2 rounded-full" style="width:0%"></div>
               </div>
             </div>
-            <div id="govStatus"
-              class="flex items-center justify-between rounded-lg px-4 py-3"
-              style="background:rgba(20,83,45,0.3);border:1px solid rgba(21,128,61,0.4);">
-              <span class="text-green-400 font-semibold text-sm">🟢 Trading Active</span>
+
+            <div id="govStatus" class="flex items-center justify-between rounded-xl px-4 py-3 bg-emerald-950/20 border border-emerald-500/20">
+              <span class="text-emerald-400 font-bold text-xs flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 dot-pulse"></span> Trading Loop Active
+              </span>
             </div>
-            <div id="govByEpic" class="text-xs text-slate-500 space-y-1">
-              <div class="text-center text-slate-600">No trades recorded today</div>
+
+            <div>
+              <div class="text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-2">Daily Trades by Instrument</div>
+              <div id="govByEpic" class="text-xs text-slate-400 space-y-1.5 divide-y divide-white/5">
+                <div class="text-center text-slate-600 py-2">No active trade records today</div>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- Strategy Analysis -->
+        <!-- Strategy Scan Analysis panel -->
         <section id="stratSection" class="hidden">
-          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Strategy Analysis</h2>
-          <div class="card rounded-xl p-3 space-y-2">
-            <div id="stratResults" class="text-xs text-slate-500">
-              <div class="text-center text-slate-600 py-3">Run a Strategy Scan to see results</div>
+          <h2 class="text-slate-400 text-xs font-bold uppercase tracking-widest mb-4 flex items-center gap-2">
+            <span class="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span> Dynamic Strategy Scan Results
+          </h2>
+          <div class="card rounded-2xl p-5 space-y-3 border border-white/5">
+            <div id="stratResults" class="text-xs text-slate-400 space-y-2">
+              <div class="text-center text-slate-600 py-4">Execute a Strategy Scan to view rankings</div>
             </div>
           </div>
         </section>
 
         <!-- Activity Log -->
         <section>
-          <h2 class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-3">Activity Log</h2>
-          <div class="card rounded-xl p-3 overflow-y-auto" style="max-height:400px;">
-            <div id="activityLog" class="space-y-0.5 text-xs">
-              <div class="text-slate-600 text-center py-5">No activity yet</div>
+          <h2 class="text-slate-400 text-xs font-bold uppercase tracking-widest mb-4 flex items-center gap-2">
+            <span class="w-1.5 h-1.5 bg-slate-500 rounded-full"></span> Loop Activity Ledger
+          </h2>
+          <div class="card rounded-2xl p-4 overflow-y-auto border border-white/5" style="max-height:360px;">
+            <div id="activityLog" class="space-y-1.5 text-[11px]">
+              <div class="text-slate-600 text-center py-8">Ledger empty — awaiting updates</div>
             </div>
           </div>
         </section>
@@ -240,9 +354,12 @@
 const BASE_URL = '';
 let token = sessionStorage.getItem('brokerToken') || '';
 let newsActive = false;
+let botMode = 'AUTO';
 let activityHistory = [];
 let lastLoggedTickTime = null;
 let refreshIntervalId = null;
+let cooldownTimeLeft = 0;
+let cooldownIntervalId = null;
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 function doLogin() {
@@ -258,6 +375,7 @@ function doLogout() {
   token = '';
   sessionStorage.removeItem('brokerToken');
   if (refreshIntervalId) { clearInterval(refreshIntervalId); refreshIntervalId = null; }
+  if (cooldownIntervalId) { clearInterval(cooldownIntervalId); cooldownIntervalId = null; }
   showLogin();
 }
 
@@ -271,12 +389,11 @@ function showMain() {
   document.getElementById('mainApp').classList.remove('hidden');
 }
 
-// All authenticated API calls use header: Authorization: Bearer <token>
 async function apiFetch(path, opts) {
   opts = opts || {};
   const res = await fetch(BASE_URL + path, Object.assign({}, opts, {
     headers: Object.assign({
-      'Authorization': 'Bearer ' + token,  // Authorization: Bearer <token>
+      'Authorization': 'Bearer ' + token,
       'Content-Type': 'application/json',
     }, opts.headers || {}),
   }));
@@ -292,7 +409,7 @@ async function apiFetch(path, opts) {
 async function runNow() {
   const btn = document.getElementById('btnRunNow');
   btn.disabled = true;
-  btn.textContent = '⏳ Running…';
+  btn.innerHTML = '⏳ Running Tick…';
   try {
     const res = await apiFetch('/run', { method: 'POST' });
     const tickData = await res.json();
@@ -304,7 +421,37 @@ async function runNow() {
     if (e.message !== 'Unauthorized') console.error('runNow:', e);
   } finally {
     btn.disabled = false;
-    btn.textContent = '▶ Run Now';
+    btn.innerHTML = '▶ Run Now';
+  }
+}
+
+async function toggleMode() {
+  const btn = document.getElementById('btnModeToggle');
+  btn.disabled = true;
+  const targetMode = botMode === 'AUTO' ? 'MANUAL' : 'AUTO';
+  try {
+    const res = await apiFetch('/mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode: targetMode }),
+    });
+    const data = await res.json();
+    botMode = data.mode;
+    updateModeBtn(botMode);
+  } catch (e) {
+    if (e.message !== 'Unauthorized') console.error('toggleMode:', e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function updateModeBtn(mode) {
+  const btn = document.getElementById('btnModeToggle');
+  const label = document.getElementById('botModeLabel');
+  label.textContent = mode;
+  if (mode === 'AUTO') {
+    btn.className = 'px-4 py-2 rounded-xl text-xs font-bold border border-emerald-500/30 text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/25 transition-all duration-200';
+  } else {
+    btn.className = 'px-4 py-2 rounded-xl text-xs font-bold border border-amber-500/30 text-amber-400 bg-amber-500/10 hover:bg-amber-500/25 transition-all duration-200';
   }
 }
 
@@ -337,7 +484,7 @@ async function resumeBreaker() {
 async function stratScan() {
   const btn = document.getElementById('btnStratScan');
   btn.disabled = true;
-  btn.textContent = '⏳ Scanning…';
+  btn.innerHTML = '⏳ Scanning TFs…';
   try {
     const res = await apiFetch('/strategies/scan');
     const data = await res.json();
@@ -346,7 +493,7 @@ async function stratScan() {
     if (e.message !== 'Unauthorized') console.error('stratScan:', e);
   } finally {
     btn.disabled = false;
-    btn.textContent = '📊 Strategy Scan';
+    btn.innerHTML = '📊 Strategy Scan';
   }
 }
 
@@ -356,7 +503,7 @@ function renderStratScan(data) {
   section.classList.remove('hidden');
 
   if (!data || !data.scan || !data.scan.length) {
-    el.innerHTML = '<div class="text-center text-slate-500 py-3">No scan results</div>';
+    el.innerHTML = '<div class="text-center text-slate-500 py-4">No scan results found.</div>';
     return;
   }
 
@@ -364,37 +511,84 @@ function renderStratScan(data) {
   const best = data.best_overall;
   const actionable = data.actionable_count || 0;
 
-  var html = '';
-  html += '<div class="flex justify-between text-xs text-slate-400 pb-2 border-b border-slate-700">';
-  html += '<span>Found <span class="text-white font-bold">' + actionable + '</span> actionable setups</span>';
+  let html = '';
+  html += '<div class="flex justify-between items-center text-xs text-slate-400 pb-3 border-b border-white/5 mb-3">';
+  html += '<span>Found <span class="text-white font-extrabold">' + actionable + '</span> actionable setup(s)</span>';
   if (best) {
-    html += '<span class="text-emerald-400">Best: <span class="mono font-bold">' + best.direction + ' ' + best.epic + '</span> (' + best.confidence + '%)</span>';
+    const bestDirColor = best.direction === 'BUY' ? 'text-emerald-400' : 'text-red-400';
+    html += `<span class="${bestDirColor} font-semibold">Best: <span class="mono font-bold">${best.direction} ${best.epic}</span> (${best.confidence}%)</span>`;
   }
   html += '</div>';
 
-  for (var i = 0; i < scan.length; i++) {
-    var s = scan[i];
+  html += '<div class="space-y-3.5">';
+  for (let i = 0; i < scan.length; i++) {
+    const s = scan[i];
     if (s.error) {
-      html += '<div class="flex justify-between py-1.5 border-b border-slate-800 text-red-400">';
-      html += '<span class="mono">' + s.epic + '</span><span class="text-red-400">' + s.error + '</span></div>';
+      html += '<div class="flex justify-between py-2 border-b border-white/5 text-red-400">';
+      html += '<span class="mono font-bold">' + s.epic + '</span><span class="text-xs text-red-500/80">' + s.error + '</span></div>';
       continue;
     }
-    var dir = s.direction || 'HOLD';
-    var dirIcon = dir === 'BUY' ? '🟢' : dir === 'SELL' ? '🔴' : '⚫';
-    var dirClr = dir === 'BUY' ? '#4ade80' : dir === 'SELL' ? '#f87171' : '#64748b';
-    var strat = s.strategy || '—';
-    var conf = s.confidence || 0;
-    var divWarn = s.divergence_warning ? ' ⚠️' : '';
+    
+    const dir = s.direction || 'HOLD';
+    const dirColor = dir === 'BUY' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
+                   : dir === 'SELL' ? 'bg-red-500/10 text-red-400 border border-red-500/20' 
+                   : 'bg-slate-900/60 text-slate-400 border border-white/5';
+    
+    const strat = s.strategy || 'No Setup';
+    const conf = s.confidence || 0;
+    const divWarn = s.divergence_warning ? ' <span class="text-amber-500 text-[10px]" title="Divergence detected">⚠️ Div</span>' : '';
+    const rr = s.rr_ratio || 0;
+    
+    // Timeframe confirmation badges
+    const tf = s.tf_status || {};
+    const tfBadge = (val, target) => {
+      if (!val || val === 'HOLD') return `<span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-900 text-slate-500 border border-white/5">HOLD</span>`;
+      if (val === target) return `<span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">${val}</span>`;
+      return `<span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-red-500/10 text-red-400 border border-red-500/20">${val}</span>`;
+    };
 
-    html += '<div class="flex items-center gap-2 py-1.5 border-b border-slate-800 text-xs">';
-    html += '<span class="mono font-bold text-white w-16">' + s.epic + '</span>';
-    html += '<span style="color:' + dirClr + ';font-weight:600;width:44px;">' + dirIcon + ' ' + dir + '</span>';
-    html += '<span style="color:#60a5fa;flex:1;">' + strat + divWarn + '</span>';
-    html += '<span class="mono" style="color:' + (conf >= 70 ? '#4ade80' : conf >= 50 ? '#fbbf24' : '#64748b') + ';">' + conf + '%</span>';
-    if (s.entry) html += '<span class="mono text-slate-400">@' + Number(s.entry).toLocaleString() + '</span>';
-    if (s.stop_loss) html += '<span class="mono text-red-400">SL:' + Number(s.stop_loss).toLocaleString() + '</span>';
-    html += '</div>';
+    const tfStatusRow = dir !== 'HOLD' ? `
+      <div class="flex gap-1 items-center mt-1">
+        <span class="text-[10px] text-slate-500 mr-1">TFs:</span>
+        <span class="text-[9px] text-slate-400 mr-0.5">1H</span>${tfBadge(tf.tf_1h, dir)}
+        <span class="text-[9px] text-slate-400 mr-0.5">30M</span>${tfBadge(tf.tf_30m, dir)}
+        <span class="text-[9px] text-slate-400 mr-0.5">15M</span>${tfBadge(tf.tf_15m, dir)}
+      </div>
+    ` : '';
+
+    const targets = dir !== 'HOLD' && s.entry ? `
+      <div class="mt-1 flex flex-wrap gap-2 text-[10px] text-slate-400 font-mono">
+        <span>Entry: <b class="text-slate-200">${Number(s.entry).toLocaleString()}</b></span>
+        <span>SL: <b class="text-red-400">${Number(s.stop_loss).toLocaleString()}</b></span>
+        <span>TP: <b class="text-emerald-400">${Number(s.take_profit).toLocaleString()}</b></span>
+      </div>
+    ` : '';
+
+    const rrBadge = rr > 0 ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">${rr}:1 R:R</span>` : '';
+
+    html += `
+      <div class="p-3.5 rounded-xl bg-slate-900/30 border border-white/5 hover:bg-slate-900/50 transition-all duration-200">
+        <div class="flex items-center justify-between gap-2">
+          <span class="mono font-bold text-white tracking-tight">${s.epic}</span>
+          <div class="flex items-center gap-1.5">
+            ${rrBadge}
+            <span class="px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold ${dirColor}">${dir}</span>
+          </div>
+        </div>
+        
+        <div class="flex items-center justify-between mt-2">
+          <span class="text-slate-300 font-medium text-xs flex items-center gap-1">${strat}${divWarn}</span>
+          <span class="mono text-xs font-bold text-slate-400 ${conf >= 70 ? 'text-emerald-400' : conf >= 50 ? 'text-amber-400' : ''}">${conf}%</span>
+        </div>
+        
+        ${tfStatusRow}
+        ${targets}
+        
+        ${s.reason ? `<div class="mt-2 text-[10px] text-slate-500 italic font-sans border-t border-white/5 pt-1.5">${s.reason}</div>` : ''}
+      </div>
+    `;
   }
+  html += '</div>';
 
   el.innerHTML = html;
 }
@@ -421,6 +615,11 @@ async function fetchAll() {
     const data = await res.json();
     showMain();
     updateUI(data);
+    
+    // Set up mode button state initially
+    botMode = data.bot_mode || 'AUTO';
+    updateModeBtn(botMode);
+
     if (!refreshIntervalId) {
       refreshIntervalId = setInterval(silentRefresh, 5000);
     }
@@ -446,7 +645,22 @@ function updateUI(data) {
   const tick = data.last_tick || {};
 
   newsActive = !!data.news_active;
+  botMode = data.bot_mode || 'AUTO';
   updateNewsLockBtn();
+  updateModeBtn(botMode);
+
+  // Cooldown status banner updates
+  updateCooldownBanner(!!data.cooldown_active, data.cooldown_remaining || 0);
+
+  // Recovery Mode banner updates
+  const recoveryBanner = document.getElementById('bannerRecovery');
+  if (recoveryBanner) {
+    if (data.in_recovery_mode) {
+      recoveryBanner.classList.remove('hidden');
+    } else {
+      recoveryBanner.classList.add('hidden');
+    }
+  }
 
   // Header stats
   document.getElementById('hdrTickCount').textContent = data.tick_count != null ? data.tick_count : '—';
@@ -458,7 +672,12 @@ function updateUI(data) {
   const pnlEl  = document.getElementById('hdrDailyPnl');
   if (pnl != null) {
     pnlEl.textContent = (pnl >= 0 ? '+' : '') + Number(pnl).toFixed(2);
-    pnlEl.className   = 'mono text-sm font-bold ' + (pnl >= 0 ? 'text-green-400' : 'text-red-400');
+    pnlEl.className   = 'mono text-sm font-extrabold ' + (pnl >= 0 ? 'text-emerald-450 text-emerald-450' : 'text-red-450 text-red-400');
+    if (pnl >= 0) {
+      pnlEl.style.color = '#34d399';
+    } else {
+      pnlEl.style.color = '#f87171';
+    }
   }
 
   // Status dot
@@ -466,21 +685,21 @@ function updateUI(data) {
   const dot   = document.getElementById('statusDot');
   const label = document.getElementById('statusLabel');
   if (s === 'ok') {
-    dot.className   = 'w-3 h-3 rounded-full bg-green-500 dot-pulse inline-block';
-    label.textContent = 'Live';
-    label.className = 'text-green-400 text-sm mono';
+    dot.className   = 'w-3.5 h-3.5 rounded-full bg-emerald-500 dot-pulse';
+    label.textContent = 'Live System';
+    label.className = 'text-emerald-400 text-xs font-bold uppercase tracking-wider mono';
   } else if (s === 'paused') {
-    dot.className   = 'w-3 h-3 rounded-full bg-yellow-400 dot-pulse inline-block';
-    label.textContent = 'Paused';
-    label.className = 'text-yellow-400 text-sm mono';
+    dot.className   = 'w-3.5 h-3.5 rounded-full bg-amber-400 dot-pulse';
+    label.textContent = 'Circuit Paused';
+    label.className = 'text-amber-400 text-xs font-bold uppercase tracking-wider mono';
   } else if (s === 'error') {
-    dot.className   = 'w-3 h-3 rounded-full bg-red-500 dot-pulse inline-block';
-    label.textContent = 'Error';
-    label.className = 'text-red-400 text-sm mono';
+    dot.className   = 'w-3.5 h-3.5 rounded-full bg-red-500 dot-pulse';
+    label.textContent = 'Error Status';
+    label.className = 'text-red-400 text-xs font-bold uppercase tracking-wider mono';
   } else {
-    dot.className   = 'w-3 h-3 rounded-full bg-slate-500 dot-pulse inline-block';
-    label.textContent = s || 'Starting…';
-    label.className = 'text-slate-400 text-sm mono';
+    dot.className   = 'w-3.5 h-3.5 rounded-full bg-slate-500 dot-pulse';
+    label.textContent = s || 'Connecting…';
+    label.className = 'text-slate-500 text-xs font-bold uppercase tracking-wider mono';
   }
 
   updateBanners(gov, newsActive);
@@ -508,7 +727,7 @@ function updateBanners(gov, newsLock) {
 
   if (g.tripped) {
     circuit.classList.remove('hidden');
-    document.getElementById('bannerCircuitReason').textContent = g.trip_reason || 'Limit reached';
+    document.getElementById('bannerCircuitReason').textContent = g.trip_reason || 'Limit threshold hit';
   } else {
     circuit.classList.add('hidden');
   }
@@ -516,23 +735,62 @@ function updateBanners(gov, newsLock) {
   newsLock ? news.classList.remove('hidden') : news.classList.add('hidden');
 }
 
+function updateCooldownBanner(active, remaining) {
+  const banner = document.getElementById('bannerLossCooldown');
+  const text = document.getElementById('cooldownCountdown');
+  
+  if (!active || remaining <= 0) {
+    banner.classList.add('hidden');
+    cooldownTimeLeft = 0;
+    if (cooldownIntervalId) {
+      clearInterval(cooldownIntervalId);
+      cooldownIntervalId = null;
+    }
+    return;
+  }
+  
+  banner.classList.remove('hidden');
+  cooldownTimeLeft = remaining;
+  
+  const formatTime = (secs) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${m}m ${s}s`;
+  };
+  
+  text.textContent = formatTime(cooldownTimeLeft);
+  
+  if (!cooldownIntervalId) {
+    cooldownIntervalId = setInterval(() => {
+      cooldownTimeLeft--;
+      if (cooldownTimeLeft <= 0) {
+        banner.classList.add('hidden');
+        clearInterval(cooldownIntervalId);
+        cooldownIntervalId = null;
+      } else {
+        text.textContent = formatTime(cooldownTimeLeft);
+      }
+    }, 1000);
+  }
+}
+
 function updateNewsLockBtn() {
   const stateEl = document.getElementById('newsLockState');
   const btn     = document.getElementById('btnNewsLock');
   stateEl.textContent = newsActive ? 'ON' : 'OFF';
   btn.className = newsActive
-    ? 'px-4 py-2 rounded-lg border border-red-600 text-red-300 text-sm font-semibold transition-colors'
-    : 'px-4 py-2 rounded-lg border border-slate-600 hover:border-slate-400 text-slate-300 text-sm font-semibold transition-colors';
-  btn.style.background = newsActive ? 'rgba(127,29,29,0.35)' : '';
+    ? 'px-4 py-2 rounded-xl border border-red-500/40 text-red-400 bg-red-500/10 hover:bg-red-500/25 text-xs font-bold transition-all duration-200'
+    : 'px-4 py-2 rounded-xl border border-white/5 hover:border-white/20 text-slate-300 bg-slate-900/40 text-xs font-semibold hover:bg-slate-900/60 transition-all duration-200';
 }
 
 // ── Instruments Grid ──────────────────────────────────────────────────────────
 function renderInstruments(signals, selectedSym, finalAction) {
   const grid  = document.getElementById('instrumentsGrid');
   const epics = Object.keys(signals);
+  document.getElementById('instrumentsCount').textContent = epics.length + ' monitored';
 
   if (!epics.length) {
-    grid.innerHTML = '<div class="text-slate-600 text-sm col-span-full text-center py-10">No signal data — run a tick to populate.</div>';
+    grid.innerHTML = '<div class="card rounded-xl text-slate-500 text-sm col-span-full text-center py-16 border-dashed border-2 border-slate-800">No instrument data found. Run bot tick to populate.</div>';
     return;
   }
 
@@ -542,92 +800,89 @@ function renderInstruments(signals, selectedSym, finalAction) {
     const isSell = selectedSym === epic && finalAction === 'SELL';
 
     const badge = isBuy
-      ? '<span class="px-2 py-0.5 rounded-full text-xs font-bold border" style="background:rgba(20,83,45,0.6);color:#4ade80;border-color:rgba(34,197,94,0.5);">BUY</span>'
+      ? '<span class="px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold border bg-emerald-500/10 text-emerald-400 border-emerald-500/20">BUY</span>'
       : isSell
-      ? '<span class="px-2 py-0.5 rounded-full text-xs font-bold border" style="background:rgba(127,29,29,0.6);color:#f87171;border-color:rgba(239,68,68,0.5);">SELL</span>'
-      : '<span class="px-2 py-0.5 rounded-full text-xs font-bold border" style="background:rgba(30,41,59,0.8);color:#94a3b8;border-color:rgba(71,85,105,0.5);">HOLD</span>';
+      ? '<span class="px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold border bg-red-500/10 text-red-400 border-red-500/20">SELL</span>'
+      : '<span class="px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold border bg-slate-900 text-slate-400 border-white/5">HOLD</span>';
 
     const adx     = s.adx14;
     const adxVal  = adx != null ? Number(adx) : null;
     const adxPct  = adxVal != null ? Math.min(100, adxVal) : 0;
     const adxTrend = adxVal != null && adxVal >= 25;
-    const adxBg   = adxTrend ? '#22c55e' : '#475569';
+    const adxBg   = adxTrend ? '#10b981' : '#4b5563';
     const adxLbl  = adxVal  != null ? adxVal.toFixed(1) : '—';
-    const adxTag  = adxTrend ? '<span style="color:#4ade80;">✓ Trending</span>' : '<span style="color:#64748b;">(choppy)</span>';
+    const adxTag  = adxTrend ? '<span class="text-emerald-400 font-medium">✓ Trend</span>' : '<span class="text-slate-500">(flat)</span>';
 
     const rsi     = s.rsi14;
     const rsiVal  = rsi != null ? Number(rsi) : null;
     const rsiPct  = rsiVal != null ? Math.min(100, Math.max(0, rsiVal)) : 0;
-    const rsiBg   = rsiVal > 70 ? '#ef4444' : rsiVal < 30 ? '#3b82f6' : '#f59e0b';
+    const rsiBg   = rsiVal > 70 ? '#ef4444' : rsiVal < 30 ? '#3b82f6' : '#fbbf24';
     const rsiLbl  = rsiVal != null ? rsiVal.toFixed(1) : '—';
-    const rsiTag  = rsiVal > 70 ? '<span style="color:#f87171;">⚠ Overbought</span>'
-                  : rsiVal < 30 ? '<span style="color:#60a5fa;">⚠ Oversold</span>' : '';
+    const rsiTag  = rsiVal > 70 ? '<span class="text-red-400">Overbought</span>'
+                  : rsiVal < 30 ? '<span class="text-blue-400">Oversold</span>' : '';
 
     const e9 = s.ema9, e21 = s.ema21;
     const emaBull = e9 != null && e21 != null && Number(e9) > Number(e21);
     const emaLbl  = emaBull ? '↑ Bullish' : '↓ Bearish';
-    const emaClr  = emaBull ? '#4ade80' : '#f87171';
+    const emaClr  = emaBull ? '#10b981' : '#f87171';
 
     const price = s.price, vwap = s.vwap;
     const aboveVwap = price != null && vwap != null && Number(price) > Number(vwap);
     const vwapLbl = aboveVwap ? '▲ Above VWAP' : '▼ Below VWAP';
-    const vwapClr = aboveVwap ? '#4ade80' : '#f87171';
+    const vwapClr = aboveVwap ? '#10b981' : '#f87171';
 
-    // MACD
-    const macdLine = s.macd_line, macdSig = s.macd_signal;
+    const macdLine = s.macd_line;
     const macdBullCross = s.macd_bullish_cross;
     const macdBearCross = s.macd_bearish_cross;
     const macdCrossIcon = macdBullCross ? '🟢' : macdBearCross ? '🔴' : '';
     const macdCrossLbl = macdBullCross ? ' Bull Cross' : macdBearCross ? ' Bear Cross' : '';
-    const macdCrossClr = macdBullCross ? '#4ade80' : macdBearCross ? '#f87171' : '#475569';
+    const macdCrossClr = macdBullCross ? '#10b981' : macdBearCross ? '#f87171' : '#4b5563';
     const macdZero = macdLine != null ? (Number(macdLine) > 0 ? '▲ Above 0' : '▼ Below 0') : '—';
-    const macdZeroClr = macdLine != null && Number(macdLine) > 0 ? '#4ade80' : '#f87171';
+    const macdZeroClr = macdLine != null && Number(macdLine) > 0 ? '#10b981' : '#f87171';
 
-    const priceStr = price != null ? Number(price).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 6}) : '—';
+    const priceStr = price != null ? Number(price).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 4}) : '—';
     const slStr    = s.sl_distance != null ? Number(s.sl_distance).toFixed(4) : '—';
     const tpStr    = s.tp_distance != null ? Number(s.tp_distance).toFixed(4) : '—';
 
-    const glowClass = isBuy ? 'glow-buy' : isSell ? 'glow-sell' : '';
+    const glowClass = isBuy ? 'glow-buy bg-emerald-950/5' : isSell ? 'glow-sell bg-red-950/5' : '';
 
-    return '<div class="card rounded-xl p-4 space-y-3 transition-all ' + glowClass + '">' +
+    return '<div class="card rounded-2xl p-5 space-y-3.5 border border-white/5 ' + glowClass + '">' +
       '<div class="flex items-start justify-between">' +
         '<div>' +
-          '<div class="text-xs text-slate-500 font-semibold uppercase tracking-wider">' + epic + '</div>' +
-          '<div class="mono text-xl font-bold text-white">' + priceStr + '</div>' +
+          '<div class="text-[10px] text-slate-500 font-extrabold uppercase tracking-widest">' + epic + '</div>' +
+          '<div class="mono text-lg font-bold text-white mt-0.5">' + priceStr + '</div>' +
         '</div>' +
         badge +
       '</div>' +
       '<div>' +
-        '<div class="flex justify-between text-xs mb-1">' +
-          '<span class="text-slate-400">ADX <span class="mono">' + adxLbl + '</span></span>' +
-          adxTag +
+        '<div class="flex justify-between text-xs mb-1.5">' +
+          '<span class="text-slate-400">ADX <span class="mono font-bold text-slate-200">' + adxLbl + '</span></span>' +
+          '<span class="text-[10px] font-semibold">' + adxTag + '</span>' +
         '</div>' +
-        '<div class="bg-slate-800 rounded-full h-1.5">' +
-          '<div class="bar-fill h-1.5 rounded-full" style="width:' + adxPct + '%;background:' + adxBg + ';"></div>' +
+        '<div class="bg-slate-900 rounded-full h-2 overflow-hidden border border-white/5">' +
+          '<div class="bar-fill h-2 rounded-full" style="width:' + adxPct + '%;background:' + adxBg + ';"></div>' +
         '</div>' +
       '</div>' +
       '<div>' +
-        '<div class="flex justify-between text-xs mb-1">' +
-          '<span class="text-slate-400">RSI <span class="mono">' + rsiLbl + '</span></span>' +
-          rsiTag +
+        '<div class="flex justify-between text-xs mb-1.5">' +
+          '<span class="text-slate-400">RSI <span class="mono font-bold text-slate-200">' + rsiLbl + '</span></span>' +
+          '<span class="text-[10px] font-semibold">' + rsiTag + '</span>' +
         '</div>' +
-        '<div class="bg-slate-800 rounded-full h-1.5">' +
-          '<div class="bar-fill h-1.5 rounded-full" style="width:' + rsiPct + '%;background:' + rsiBg + ';"></div>' +
+        '<div class="bg-slate-900 rounded-full h-2 overflow-hidden border border-white/5">' +
+          '<div class="bar-fill h-2 rounded-full" style="width:' + rsiPct + '%;background:' + rsiBg + ';"></div>' +
         '</div>' +
       '</div>' +
-      '<div class="flex gap-3 text-xs flex-wrap">' +
+      '<div class="flex gap-2.5 text-[10px] font-semibold flex-wrap pt-1">' +
         '<span style="color:' + emaClr + ';">' + emaLbl + '</span>' +
-        '<span style="color:#334155;">|</span>' +
+        '<span class="text-slate-800">|</span>' +
         '<span style="color:' + vwapClr + ';">' + vwapLbl + '</span>' +
-        '<span style="color:#334155;">|</span>' +
+        '<span class="text-slate-800">|</span>' +
         '<span style="color:' + macdZeroClr + ';">MACD ' + macdZero + '</span>' +
         (macdCrossIcon ? '<span style="color:' + macdCrossClr + ';">' + macdCrossIcon + macdCrossLbl + '</span>' : '') +
       '</div>' +
-      '<div class="flex gap-4 text-xs text-slate-400 pt-2 border-t border-slate-800">' +
-        '<span>MACD: <span class="mono" style="color:#94a3b8;">' + (macdLine != null ? Number(macdLine).toFixed(2) : '—') + '</span></span>' +
-        '<span>Signal: <span class="mono" style="color:#94a3b8;">' + (macdSig != null ? Number(macdSig).toFixed(2) : '—') + '</span></span>' +
-        '<span>SL: <span class="mono" style="color:#f87171;">' + slStr + '</span></span>' +
-        '<span>TP: <span class="mono" style="color:#4ade80;">' + tpStr + '</span></span>' +
+      '<div class="flex gap-3 text-[10px] text-slate-500 pt-2.5 border-t border-white/5 mono">' +
+        '<span>SL: <b class="text-red-400/80">' + slStr + '</b></span>' +
+        '<span>TP: <b class="text-emerald-450 text-emerald-450" style="color:#34d399;">' + tpStr + '</b></span>' +
       '</div>' +
     '</div>';
   }).join('');
@@ -646,25 +901,52 @@ function renderDecision(tick) {
   const entry  = dec.entry || ed.entry_price || '—';
 
   const badges = {
-    BUY:   'background:rgba(20,83,45,0.6);color:#4ade80;border:1px solid rgba(34,197,94,0.5);',
-    SELL:  'background:rgba(127,29,29,0.6);color:#f87171;border:1px solid rgba(239,68,68,0.5);',
-    HOLD:  'background:rgba(30,41,59,0.8);color:#94a3b8;border:1px solid rgba(71,85,105,0.5);',
-    CLOSE: 'background:rgba(124,45,18,0.6);color:#fb923c;border:1px solid rgba(249,115,22,0.5);',
+    BUY:   'background:rgba(16,185,129,0.15);color:#34d399;border:1px solid rgba(16,185,129,0.3);',
+    SELL:  'background:rgba(239,68,68,0.15);color:#f87171;border:1px solid rgba(239,68,68,0.3);',
+    HOLD:  'background:rgba(31,41,55,0.6);color:#9ca3af;border:1px solid rgba(255,255,255,0.06);',
+    CLOSE: 'background:rgba(249,115,22,0.15);color:#f97316;border:1px solid rgba(249,115,22,0.3);',
   };
 
   const el = document.getElementById('decAction');
   el.textContent = action;
-  el.setAttribute('style', 'padding:2px 12px;border-radius:9999px;font-size:0.875rem;font-weight:700;' + (badges[action] || badges['HOLD']));
+  el.setAttribute('style', 'padding:3.5px 14px;border-radius:10px;font-size:0.75rem;font-weight:800;letter-spacing:0.05em;' + (badges[action] || badges['HOLD']));
 
   document.getElementById('decSymbol').textContent       = symbol || '—';
   document.getElementById('decStratName').textContent    = strat !== '—' ? strat : '';
-  document.getElementById('decConfidence').textContent   = conf !== '—' ? 'Conf: ' + conf : '';
+  document.getElementById('decConfidence').textContent   = conf !== '—' ? 'Confidence: ' + conf : '';
   document.getElementById('decReason').textContent       = reason;
   document.getElementById('decRiskStatus').textContent   = rs;
-  document.getElementById('decEntry').textContent        = entry;
-  document.getElementById('decLot').textContent          = ed.lot_size  != null ? ed.lot_size  : '—';
-  document.getElementById('decSL').textContent           = ed.stop_loss != null ? ed.stop_loss : '—';
-  document.getElementById('decTP').textContent           = ed.take_profit != null ? ed.take_profit : '—';
+  
+  // Suffix formatting
+  document.getElementById('decEntry').textContent        = entry !== '—' ? Number(entry).toLocaleString() : '—';
+  document.getElementById('decLot').textContent          = ed.lot_size  != null ? Number(ed.lot_size).toFixed(3) : '—';
+  document.getElementById('decSL').textContent           = ed.stop_loss != null ? Number(ed.stop_loss).toFixed(4) : '—';
+  document.getElementById('decTP').textContent           = ed.take_profit != null ? Number(ed.take_profit).toFixed(4) : '—';
+
+  // Multi-timeframe status row display
+  const decTfRow = document.getElementById('decTfRow');
+  if (tick.python_winner && tick.python_winner.tf_status) {
+    decTfRow.classList.remove('hidden');
+    const tf = tick.python_winner.tf_status;
+    const formatTf = (tfVal) => {
+      if (tfVal === action) return `<b class="text-emerald-400">${tfVal}</b>`;
+      if (tfVal === 'HOLD') return `<span class="text-slate-500">${tfVal}</span>`;
+      return `<b class="text-red-400">${tfVal}</b>`;
+    };
+    document.getElementById('decTfStatus').innerHTML = `1H: ${formatTf(tf.tf_1h)} / 30M: ${formatTf(tf.tf_30m)} / 15M: ${formatTf(tf.tf_15m)}`;
+  } else {
+    decTfRow.classList.add('hidden');
+  }
+
+  // Alternatives row display
+  const decAltsRow = document.getElementById('decAltsRow');
+  const alts = (tick.python_winner && tick.python_winner.alternatives) || [];
+  if (alts.length > 0) {
+    decAltsRow.classList.remove('hidden');
+    document.getElementById('decAlternatives').textContent = alts.join(', ');
+  } else {
+    decAltsRow.classList.add('hidden');
+  }
 }
 
 // ── Circuit Breaker Panel ─────────────────────────────────────────────────────
@@ -677,6 +959,15 @@ function renderGovernor(gov, dailyPnl) {
   const pnl      = dailyPnl != null ? Number(dailyPnl) : 0;
   const lossAmt  = Math.abs(Math.min(0, pnl));
 
+  // Hourly cap
+  const tradesHr = gov.trades_this_hour || 0;
+  const maxT_Hr  = gov.max_trades_per_hour || 1;
+  document.getElementById('govTradesHour').textContent = tradesHr;
+  document.getElementById('govMaxTradesHour').textContent = maxT_Hr;
+  const hrPct = maxT_Hr > 0 ? Math.min(100, (tradesHr / maxT_Hr) * 100) : 0;
+  document.getElementById('govTradesHourBar').style.width = hrPct + '%';
+  document.getElementById('govTradesHourBar').style.background = hrPct >= 100 ? '#f59e0b' : '#6366f1';
+
   document.getElementById('govTrades').textContent  = trades;
   document.getElementById('govMaxTrades').textContent = maxT || '—';
   document.getElementById('govLoss').textContent    = lossAmt.toFixed(2);
@@ -688,17 +979,16 @@ function renderGovernor(gov, dailyPnl) {
   document.getElementById('govTradesBar').style.width = tradePct + '%';
   document.getElementById('govLossBar').style.width   = lossPct  + '%';
 
-  // Loss bar turns red when approaching limit
   document.getElementById('govLossBar').style.background = lossPct > 75 ? '#dc2626' : '#ef4444';
 
   const statusEl = document.getElementById('govStatus');
   if (gov.tripped) {
-    statusEl.style.cssText = 'background:rgba(127,29,29,0.35);border:1px solid rgba(185,28,28,0.4);';
-    statusEl.innerHTML = '<span style="color:#f87171;font-weight:600;font-size:0.875rem;">🛑 TRIPPED — ' + (gov.trip_reason || '') + '</span>' +
-      '<button onclick="resumeBreaker()" style="margin-left:8px;padding:2px 10px;border-radius:6px;background:#b91c1c;color:#fff;font-size:0.75rem;font-weight:600;cursor:pointer;">Resume</button>';
+    statusEl.style.cssText = 'background:rgba(127,29,29,0.2);border:1px solid rgba(185,28,28,0.3);';
+    statusEl.innerHTML = '<span style="color:#f87171;font-weight:700;font-size:0.75rem;display:flex;align-items:center;gap:6px;">🛑 TRIPPED — ' + (gov.trip_reason || '') + '</span>' +
+      '<button onclick="resumeBreaker()" style="margin-left:auto;padding:3px 10px;border-radius:8px;background:#b91c1c;color:#fff;font-size:0.7rem;font-weight:700;cursor:pointer;transition:all 0.2s;">Resume Engine</button>';
   } else {
-    statusEl.style.cssText = 'background:rgba(20,83,45,0.3);border:1px solid rgba(21,128,61,0.4);';
-    statusEl.innerHTML = '<span style="color:#4ade80;font-weight:600;font-size:0.875rem;">🟢 Trading Active</span>';
+    statusEl.style.cssText = 'background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.25);';
+    statusEl.innerHTML = '<span style="color:#34d399;font-weight:700;font-size:0.75rem;display:flex;align-items:center;gap:6px;"><span class="w-1.5 h-1.5 bg-emerald-500 rounded-full dot-pulse"></span>🟢 System Armoured</span>';
   }
 
   const byEpic = gov.trades_by_epic || {};
@@ -706,18 +996,20 @@ function renderGovernor(gov, dailyPnl) {
   const epicEl = document.getElementById('govByEpic');
   if (keys.length) {
     epicEl.innerHTML = keys.map(function(k) {
-      return '<div style="display:flex;justify-content:space-between;"><span class="mono">' + k + '</span><span>' + byEpic[k] + ' trade' + (byEpic[k] !== 1 ? 's' : '') + '</span></div>';
+      return '<div class="flex justify-between py-1.5"><span class="mono font-semibold text-slate-300">' + k + '</span><span class="mono font-bold text-white">' + byEpic[k] + ' trade(s)</span></div>';
     }).join('');
   } else {
-    epicEl.innerHTML = '<div style="text-align:center;color:#475569;">No trades recorded today</div>';
+    epicEl.innerHTML = '<div class="text-center text-slate-600 py-3 font-light">No trade logs for today.</div>';
   }
 }
 
 // ── Open Positions Table ──────────────────────────────────────────────────────
 function renderPositions(positions) {
   const el = document.getElementById('positionsTable');
+  document.getElementById('positionsCount').textContent = positions.length + ' open';
+
   if (!positions || !positions.length) {
-    el.innerHTML = '<div style="text-align:center;color:#64748b;padding:2rem;">📭 No open positions</div>';
+    el.innerHTML = '<div class="text-center text-slate-500 py-16 font-light">📭 No open positions on account</div>';
     return;
   }
 
@@ -725,31 +1017,29 @@ function renderPositions(positions) {
     const dir    = (p.direction || '').toUpperCase();
     const pl     = p.current_profit;
     const plStr  = pl != null ? (pl >= 0 ? '+' : '') + Number(pl).toFixed(2) : '—';
-    const plClr  = pl > 0 ? '#4ade80' : pl < 0 ? '#f87171' : '#94a3b8';
-    const dirClr = dir === 'BUY' ? '#4ade80' : '#f87171';
-    return '<tr style="border-bottom:1px solid rgba(51,65,85,0.4);">' +
-      '<td style="padding:10px 16px;font-weight:600;color:#fff;font-family:\'JetBrains Mono\',monospace;">' + (p.epic || '—') + '</td>' +
-      '<td style="padding:10px 16px;font-weight:700;color:' + dirClr + ';">' + dir + '</td>' +
-      '<td style="padding:10px 16px;text-align:right;color:#cbd5e1;font-family:\'JetBrains Mono\',monospace;">' + (p.size || '—') + '</td>' +
-      '<td style="padding:10px 16px;text-align:right;color:#cbd5e1;font-family:\'JetBrains Mono\',monospace;">' + (p.entry_price || '—') + '</td>' +
-      '<td style="padding:10px 16px;text-align:right;font-weight:700;color:' + plClr + ';font-family:\'JetBrains Mono\',monospace;">' + plStr + '</td>' +
-      '<td style="padding:10px 16px;text-align:right;">' +
+    const plClr  = pl > 0 ? 'text-emerald-400' : pl < 0 ? 'text-red-400' : 'text-slate-400';
+    const dirClr = dir === 'BUY' ? 'text-emerald-400' : 'text-red-400';
+    return '<tr class="border-b border-white/5 hover:bg-slate-900/20 transition-colors duration-150">' +
+      '<td class="px-6 py-4 font-bold text-white mono text-xs">' + (p.epic || '—') + '</td>' +
+      '<td class="px-6 py-4 font-extrabold text-xs ' + dirClr + '">' + dir + '</td>' +
+      '<td class="px-6 py-4 text-right text-slate-300 mono text-xs">' + (p.size || '—') + '</td>' +
+      '<td class="px-6 py-4 text-right text-slate-300 mono text-xs">' + (p.entry_price || '—') + '</td>' +
+      '<td class="px-6 py-4 text-right font-extrabold mono text-xs ' + plClr + '">' + plStr + '</td>' +
+      '<td class="px-6 py-4 text-right">' +
         '<button onclick="closePosition(\'' + (p.deal_id || '') + '\',\'' + (p.epic || '') + '\')" ' +
-        'style="padding:2px 8px;border-radius:4px;background:#1e293b;color:#94a3b8;font-size:0.75rem;cursor:pointer;" ' +
-        'onmouseover="this.style.background=\'#7f1d1d\';this.style.color=\'#fca5a5\';" ' +
-        'onmouseout="this.style.background=\'#1e293b\';this.style.color=\'#94a3b8\';">✕ Close</button>' +
+        'class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-red-950/30 hover:text-red-400 border border-white/5 text-slate-400 text-xs font-semibold cursor-pointer transition-all duration-200">✕ Close</button>' +
       '</td>' +
     '</tr>';
   }).join('');
 
-  el.innerHTML = '<table style="width:100%;font-size:0.875rem;border-collapse:collapse;">' +
-    '<thead><tr style="border-bottom:1px solid rgba(51,65,85,0.6);font-size:0.7rem;color:#64748b;">' +
-    '<th style="text-align:left;padding:8px 16px;">Epic</th>' +
-    '<th style="text-align:left;padding:8px 16px;">Direction</th>' +
-    '<th style="text-align:right;padding:8px 16px;">Size</th>' +
-    '<th style="text-align:right;padding:8px 16px;">Entry</th>' +
-    '<th style="text-align:right;padding:8px 16px;">P/L</th>' +
-    '<th style="padding:8px 16px;"></th>' +
+  el.innerHTML = '<table class="w-full text-xs text-left border-collapse">' +
+    '<thead><tr class="border-b border-white/5 text-[10px] text-slate-500 uppercase tracking-widest font-bold">' +
+    '<th class="px-6 py-4 font-extrabold">Epic</th>' +
+    '<th class="px-6 py-4 font-extrabold">Direction</th>' +
+    '<th class="px-6 py-4 font-extrabold text-right">Size</th>' +
+    '<th class="px-6 py-4 font-extrabold text-right">Entry</th>' +
+    '<th class="px-6 py-4 font-extrabold text-right">PnL</th>' +
+    '<th class="px-6 py-4"></th>' +
     '</tr></thead>' +
     '<tbody>' + rows + '</tbody>' +
     '</table>';
@@ -768,29 +1058,29 @@ function addActivity(tick) {
   const t      = new Date(tick.time).toTimeString().slice(0, 8);
 
   activityHistory.unshift({ time: t, action: action, status: status, symbol: sym, reason: reason });
-  if (activityHistory.length > 15) activityHistory.length = 15;
+  if (activityHistory.length > 20) activityHistory.length = 20;
 }
 
 function renderActivityLog() {
   const el = document.getElementById('activityLog');
   if (!activityHistory.length) {
-    el.innerHTML = '<div style="color:#475569;text-align:center;padding:1.25rem;">No activity yet</div>';
+    el.innerHTML = '<div class="text-slate-600 text-center py-8 font-light">No activity yet.</div>';
     return;
   }
 
   const icons  = { BUY: '🟢', SELL: '🔴', CLOSE: '🟠', HOLD: '⚫', PAUSED: '🟡' };
-  const colors = { BUY: '#86efac', SELL: '#fca5a5', CLOSE: '#fdba74', PAUSED: '#fde047', HOLD: '#64748b' };
+  const colors = { BUY: '#66bb6a', SELL: '#ef5350', CLOSE: '#ffb74d', PAUSED: '#fdd835', HOLD: '#78909c' };
 
   el.innerHTML = activityHistory.map(function(a) {
     const key   = a.status === 'paused' ? 'PAUSED' : a.action;
     const icon  = icons[key]  || '⚫';
-    const color = colors[key] || '#64748b';
-    return '<div style="display:flex;gap:6px;padding:4px 0;border-bottom:1px solid rgba(51,65,85,0.3);align-items:baseline;">' +
-      '<span style="font-family:\'JetBrains Mono\',monospace;color:#334155;white-space:nowrap;font-size:0.7rem;">' + a.time + '</span>' +
-      '<span>' + icon + '</span>' +
-      '<span style="font-weight:600;color:' + color + ';font-size:0.75rem;">' + a.action + '</span>' +
-      '<span style="font-family:\'JetBrains Mono\',monospace;color:#64748b;font-size:0.7rem;">' + a.symbol + '</span>' +
-      '<span style="color:#475569;font-size:0.7rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">' + a.reason + '</span>' +
+    const color = colors[key] || '#78909c';
+    return '<div class="flex gap-2 py-1.5 border-b border-white/5 items-baseline tracking-tight font-sans">' +
+      '<span class="mono text-slate-600 text-[10px] w-14 shrink-0">' + a.time + '</span>' +
+      '<span class="shrink-0">' + icon + '</span>' +
+      '<span class="font-extrabold w-12 shrink-0" style="color:' + color + ';">' + a.action + '</span>' +
+      '<span class="mono text-slate-400 font-bold w-16 shrink-0">' + a.symbol + '</span>' +
+      '<span class="text-slate-500 text-xs truncate flex-1 font-light">' + a.reason + '</span>' +
     '</div>';
   }).join('');
 }

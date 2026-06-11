@@ -35,7 +35,7 @@ except ImportError:
 import math, json, time, re, asyncio, logging, threading
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional, Dict, Any, Tuple, List
 
@@ -76,7 +76,7 @@ class Config:
     SWING_ALLOCATION   = float(os.getenv("SWING_ALLOCATION","0"))  # 0 = use full balance
     BROKER_TOKEN       = os.getenv("BROKER_TOKEN","")
     PORT               = int(os.getenv("PORT","7860"))
-    LOOP_SECONDS       = int(os.getenv("LOOP_SECONDS","60"))
+    LOOP_SECONDS       = int(os.getenv("LOOP_SECONDS","3600"))
     RUN_ON_START       = os.getenv("RUN_ON_START","false").lower()=="true"
     MAX_TRADES_PER_DAY = int(os.getenv("MAX_TRADES_PER_DAY","10"))
     MAX_DAILY_LOSS     = float(os.getenv("MAX_DAILY_LOSS","20"))
@@ -88,6 +88,17 @@ class Config:
     SKIP_AI            = os.getenv("SKIP_AI","false").lower()=="true"
     HTTP_TIMEOUT       = httpx.Timeout(15.0, connect=6.0)
     MAX_RETRIES        = 3
+
+    # New config options
+    BOT_MODE           = os.getenv("BOT_MODE", "AUTO").upper()  # AUTO or MANUAL
+    MTF_15M_CANDLES    = int(os.getenv("MTF_15M_CANDLES", "100"))
+    MTF_30M_CANDLES    = int(os.getenv("MTF_30M_CANDLES", "100"))
+    MTF_1H_CANDLES     = int(os.getenv("MTF_1H_CANDLES", "168"))
+    MTF_MIN_CONFIDENCE = int(os.getenv("MTF_MIN_CONFIDENCE", "80"))
+    MAX_TRADES_PER_HOUR = int(os.getenv("MAX_TRADES_PER_HOUR", "1"))
+    MIN_RR_RATIO       = float(os.getenv("MIN_RR_RATIO", "2.0"))
+    PREFER_RR_RATIO    = float(os.getenv("PREFER_RR_RATIO", "3.0"))
+    MAX_POSITIONS      = int(os.getenv("MAX_POSITIONS", "3"))
 
 CFG = Config()
 
@@ -302,9 +313,11 @@ class CapitalComExchange(BaseExchange):
                 "available":float(b.get("available",0) or 0),
                 "pnl":float(b.get("profitLoss",0) or 0)}
 
-    def get_signals(self, epic: str) -> Dict[str,Any]:
+    def get_signals(self, epic: str, resolution: Optional[str] = None, candles: Optional[int] = None) -> Dict[str,Any]:
+        res = resolution or CFG.RESOLUTION
+        cand = candles or CFG.CANDLES
         prices=self._get(f"/api/v1/prices/{epic}",
-                         params={"resolution":CFG.RESOLUTION,"max":CFG.CANDLES})
+                         params={"resolution":res,"max":cand})
         df=self._to_df(prices)
         if len(df)<30: raise RuntimeError(f"{epic}: only {len(df)} candles.")
         h,lo,c,vol=df["high"],df["low"],df["close"],df["volume"]
@@ -397,14 +410,55 @@ class CapitalComExchange(BaseExchange):
         vol_series = df["volume"]
         vol_sma = vol_series.rolling(20).mean()
         volume_spike = False
+        volume_ratio = 1.0
         if len(vol_sma.dropna()) > 0:
             avg_vol = float(vol_sma.iloc[-1])
             cur_vol = float(vol_series.iloc[-1]) if len(vol_series) > 0 else 0
+            volume_ratio = cur_vol / avg_vol if avg_vol > 0 else 1.0
             volume_spike = avg_vol > 0 and cur_vol > avg_vol * 1.5
+
+        # Get support/resistance levels from current data
+        try:
+            levels = get_key_levels(df, price, order=3, cluster_pct=0.003)
+        except Exception as e:
+            log.warning("[%s] get_key_levels in get_signals failed: %s", epic, e)
+            levels = {}
 
         # ATR-based risk distances
         sl_dist = round(CFG.SL_ATR_MULT * atr14, 4) if atr14 else None
         tp_dist = round(CFG.TP_ATR_MULT * atr14, 4) if atr14 else None
+
+        # Enhanced dynamic direction-specific SL/TP
+        sl_distance_buy = sl_dist
+        tp_distance_buy = tp_dist
+        sl_distance_sell = sl_dist
+        tp_distance_sell = tp_dist
+        nearest_support = levels.get("nearest_support", price * 0.95)
+        nearest_resistance = levels.get("nearest_resistance", price * 1.05)
+        second_support = levels.get("second_support", price * 0.93)
+        second_resistance = levels.get("second_resistance", price * 1.07)
+
+        if sl_dist and tp_dist:
+            # BUY
+            sl_dist_swing_buy = max(0.0001, price - nearest_support)
+            tp_dist_swing_buy = max(0.0001, nearest_resistance - price)
+            sl_distance_buy = round(min(sl_dist, sl_dist_swing_buy), 4)
+            tp_distance_buy = round(max(tp_dist, tp_dist_swing_buy), 4)
+            if sl_distance_buy > 0 and (tp_distance_buy / sl_distance_buy) < CFG.MIN_RR_RATIO:
+                tp_dist_swing_buy_ext = max(0.0001, second_resistance - price)
+                tp_distance_buy = round(max(tp_distance_buy, tp_dist_swing_buy_ext), 4)
+
+            # SELL
+            sl_dist_swing_sell = max(0.0001, nearest_resistance - price)
+            tp_dist_swing_sell = max(0.0001, price - nearest_support)
+            sl_distance_sell = round(min(sl_dist, sl_dist_swing_sell), 4)
+            tp_distance_sell = round(max(tp_dist, tp_dist_swing_sell), 4)
+            if sl_distance_sell > 0 and (tp_distance_sell / sl_distance_sell) < CFG.MIN_RR_RATIO:
+                tp_dist_swing_sell_ext = max(0.0001, price - second_support)
+                tp_distance_sell = round(max(tp_distance_sell, tp_dist_swing_sell_ext), 4)
+
+        rr_ratio_buy = round(tp_distance_buy / sl_distance_buy, 2) if sl_distance_buy and sl_distance_buy > 0 else 0.0
+        rr_ratio_sell = round(tp_distance_sell / sl_distance_sell, 2) if sl_distance_sell and sl_distance_sell > 0 else 0.0
 
         # Max safe size using ATR SL — cap at SWING_ALLOCATION if set
         avail_cap = min(bal["available"], CFG.SWING_ALLOCATION) if CFG.SWING_ALLOCATION > 0 else bal["available"]
@@ -426,13 +480,32 @@ class CapitalComExchange(BaseExchange):
             "rsi_bull_divergence":rsi_bull_div,"rsi_bear_divergence":rsi_bear_div,
             "candle_patterns":patterns,
             "volume_spike":volume_spike,
+            "volume_ratio":volume_ratio,
             "sl_distance":sl_dist,"tp_distance":tp_dist,
+            "sl_distance_buy":sl_distance_buy,"tp_distance_buy":tp_distance_buy,
+            "sl_distance_sell":sl_distance_sell,"tp_distance_sell":tp_distance_sell,
+            "rr_ratio_buy":rr_ratio_buy,"rr_ratio_sell":rr_ratio_sell,
+            "nearest_support":nearest_support,"nearest_resistance":nearest_resistance,
+            "second_support":second_support,"second_resistance":second_resistance,
             "balance":bal["balance"],"available":bal["available"],
             "pnl":bal["pnl"],"equity":bal["balance"]+bal["pnl"],
             "max_safe_size":max_safe,
             "min_deal_size":rules["min_deal_size"],
             "size_step":rules["size_step"],
             "market_status": rules.get("market_status", "UNKNOWN"),
+        }
+
+    def get_signals_mtf(self, epic: str) -> Dict[str, Any]:
+        """
+        Fetches signals for 15M, 30M, and 1H timeframes.
+        """
+        tf_15m = self.get_signals(epic, resolution="MINUTE_15", candles=CFG.MTF_15M_CANDLES)
+        tf_30m = self.get_signals(epic, resolution="MINUTE_30", candles=CFG.MTF_30M_CANDLES)
+        tf_1h = self.get_signals(epic, resolution="HOUR", candles=CFG.MTF_1H_CANDLES)
+        return {
+            "tf_15m": tf_15m,
+            "tf_30m": tf_30m,
+            "tf_1h": tf_1h
         }
 
     def get_open_positions(self) -> List[Dict[str,Any]]:
@@ -789,50 +862,188 @@ def evaluate_strategies_for_epic(s: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def strategy_scored_selector(
-    signals_by_epic: Dict[str, Dict],
+    mtf_signals_by_epic: Dict[str, Dict],
+    last_selected_epic: Optional[str] = None,
     high_impact_news: bool = False,
+    bot_ref: Optional[Any] = None,
 ) -> Optional[Dict[str, Any]]:
     """
-    Strategy-aware best-setup selector.
-    Evaluates all 3 strategies per epic, factors confidence into selection.
-    Falls back to traditional ADX/EMA/VWAP logic if no strategy triggers.
+    Strategy-aware best-setup selector with multi-timeframe confirmation.
+    Evaluates setups across 1H, 30M, and 15M timeframes.
+    Applies 6-factor scoring and penalizes divergence and repeat/loss selections.
     """
     if high_impact_news:
         return None
 
     candidates = []
-    for epic, s in signals_by_epic.items():
-        strat = evaluate_strategies_for_epic(s)
-        if strat["direction"] in ("BUY", "SELL") and strat["confidence"] >= 50:
-            adx = s.get("adx14") or 0
-            # Quality score blends strategy confidence with ADX
-            score = strat["confidence"] * 0.7 + min(adx, 50) / 50 * 30
-            # Penalise divergence
-            if strat.get("divergence_warning"):
-                score -= 20
-            entry = strat.get("entry") or s.get("price", 0)
-            stop_loss = strat.get("stop_loss")
-            sl_distance = abs(entry - stop_loss) if stop_loss else (s.get("sl_distance") or 0)
-            tp_distance = s.get("tp_distance") or sl_distance * 1.5
-            candidates.append({
-                "epic": epic,
-                "direction": strat["direction"],
-                "strategy": strat["strategy"],
-                "entry": entry,
-                "stop_loss": stop_loss,
-                "sl_distance": round(sl_distance, 4),
-                "tp_distance": round(tp_distance, 4),
-                "confidence": strat["confidence"],
-                "strategy_score": round(score, 1),
-                "adx": adx,
-                "divergence_warning": strat.get("divergence_warning", False),
-                "reason": strat["reason"],
-            })
+    for epic, mtf in mtf_signals_by_epic.items():
+        s_1h = mtf.get("tf_1h")
+        s_30m = mtf.get("tf_30m")
+        s_15m = mtf.get("tf_15m")
+        
+        if not s_1h or not s_30m or not s_15m:
+            continue
+
+        res_1h = evaluate_strategies_for_epic(s_1h)
+        dir_1h = res_1h["direction"]
+        if dir_1h not in ("BUY", "SELL"):
+            continue
+
+        res_30m = evaluate_strategies_for_epic(s_30m)
+        dir_30m = res_30m["direction"]
+        # 30M must not oppose 1H
+        if dir_30m != "HOLD" and dir_30m != dir_1h:
+            continue
+
+        res_15m = evaluate_strategies_for_epic(s_15m)
+        dir_15m = res_15m["direction"]
+
+        # Calculate combined confidence
+        c_1h = res_1h["confidence"]
+        c_30m = res_30m["confidence"] if dir_30m == dir_1h else 0
+        c_15m = res_15m["confidence"] if dir_15m == dir_1h else 0
+
+        combined_confidence = int(c_1h * 0.5 + c_30m * 0.35 + c_15m * 0.15)
+        if dir_15m != "HOLD" and dir_15m != dir_1h:
+            combined_confidence = max(0, combined_confidence - 15)
+
+        # Check how many of the 3 strategies supported this direction on 1H
+        s1 = _ema_bounce_strategy(s_1h)
+        s2 = _macd_sma_pullback_strategy(s_1h)
+        s3 = _rsi_macd_confluence_strategy(s_1h)
+        
+        strategies_triggered = 0
+        for strat_res in (s1, s2, s3):
+            if strat_res and strat_res.get("direction") == dir_1h:
+                strategies_triggered += 1
+
+        # Award confidence bonus if supported by at least 2 of the 3 existing strategies
+        has_multi_strat_support = strategies_triggered >= 2
+        if has_multi_strat_support:
+            combined_confidence = min(100, combined_confidence + 10)
+
+        # Minimum confidence check (85% if in recovery mode, else 80%)
+        min_conf = 85 if (bot_ref and getattr(bot_ref, "in_recovery_mode", False)) else CFG.MTF_MIN_CONFIDENCE
+        if combined_confidence < min_conf:
+            continue
+
+        # Get direction-specific enhanced SL/TP distances
+        entry = res_1h.get("entry") or s_1h.get("price", 0)
+        if dir_1h == "BUY":
+            sl_distance = s_1h.get("sl_distance_buy") or s_1h.get("sl_distance") or 0
+            tp_distance = s_1h.get("tp_distance_buy") or s_1h.get("tp_distance") or 0
+            rr_ratio = s_1h.get("rr_ratio_buy") or (tp_distance / sl_distance if sl_distance > 0 else 0)
+            stop_loss = round(entry - sl_distance, 4) if sl_distance > 0 else None
+            take_profit = round(entry + tp_distance, 4) if tp_distance > 0 else None
+        else:
+            sl_distance = s_1h.get("sl_distance_sell") or s_1h.get("sl_distance") or 0
+            tp_distance = s_1h.get("tp_distance_sell") or s_1h.get("tp_distance") or 0
+            rr_ratio = s_1h.get("rr_ratio_sell") or (tp_distance / sl_distance if sl_distance > 0 else 0)
+            stop_loss = round(entry + sl_distance, 4) if sl_distance > 0 else None
+            take_profit = round(entry - tp_distance, 4) if tp_distance > 0 else None
+
+        # Check MIN_RR_RATIO
+        if rr_ratio < CFG.MIN_RR_RATIO:
+            continue
+
+        # 1. MTF Combined Confidence (35%)
+        # already 0-100
+
+        # 2. ADX (20%)
+        adx = s_1h.get("adx14") or 0
+        adx_score = min(adx, 50) / 50 * 100
+
+        # 3. Volume Ratio (15%)
+        volume_ratio = s_1h.get("volume_ratio", 1.0)
+        vol_ratio_score = min(volume_ratio, 2.0) / 2.0 * 100
+
+        # 4. Momentum / RSI (10%)
+        rsi_val = s_1h.get("rsi14") or 50
+        if dir_1h == "BUY":
+            rsi_mom = max(0, rsi_val - 50) * 2
+        else:
+            rsi_mom = max(0, 50 - rsi_val) * 2
+        rsi_score = min(rsi_mom, 100)
+
+        # 5. Volatility Quality (10%)
+        atr = s_1h.get("atr14") or 0
+        vol_pct = (atr / entry * 100) if entry > 0 else 0
+        if 0.5 <= vol_pct <= 3.0:
+            vol_quality_score = 100
+        elif 0.2 <= vol_pct < 0.5 or 3.0 < vol_pct <= 5.0:
+            vol_quality_score = 50
+        else:
+            vol_quality_score = 0
+
+        # 6. R:R Ratio (10%)
+        if rr_ratio >= CFG.PREFER_RR_RATIO:
+            rr_score = 100
+        elif rr_ratio >= CFG.MIN_RR_RATIO:
+            rr_score = 70
+        else:
+            rr_score = 0
+
+        # Blended score
+        score = (
+            (combined_confidence * 0.35) +
+            (adx_score * 0.20) +
+            (vol_ratio_score * 0.15) +
+            (rsi_score * 0.10) +
+            (vol_quality_score * 0.10) +
+            (rr_score * 0.10)
+        )
+
+        if res_1h.get("divergence_warning"):
+            score -= 20
+
+        # Avoid repeat selection penalty
+        if last_selected_epic and epic.upper() == last_selected_epic.upper():
+            score -= 15
+
+        # Loss cooldown penalty
+        if bot_ref and bot_ref.is_epic_penalized(epic):
+            score -= 25
+
+        # Multi-strategy support score bonus
+        if has_multi_strat_support:
+            score += 15
+
+        tf_status = {
+            "tf_1h": dir_1h,
+            "tf_30m": dir_30m,
+            "tf_15m": dir_15m
+        }
+
+        candidates.append({
+            "epic": epic,
+            "direction": dir_1h,
+            "strategy": res_1h["strategy"] or "MTF Combined",
+            "entry": entry,
+            "stop_loss": stop_loss,
+            "take_profit": take_profit,
+            "sl_distance": round(sl_distance, 4),
+            "tp_distance": round(tp_distance, 4),
+            "rr_ratio": round(rr_ratio, 2),
+            "confidence": combined_confidence,
+            "strategy_score": round(score, 1),
+            "adx": adx,
+            "divergence_warning": res_1h.get("divergence_warning", False),
+            "reason": res_1h["reason"],
+            "tf_status": tf_status,
+            "strategies_triggered": strategies_triggered,
+            "alternatives": []
+        })
 
     if not candidates:
         return None
 
-    winner = max(candidates, key=lambda x: x["strategy_score"])
+    # Sort by score desc
+    candidates = sorted(candidates, key=lambda x: x["strategy_score"], reverse=True)
+    winner = candidates[0]
+    
+    # Track top 3 alternatives
+    winner["alternatives"] = [c["epic"] for c in candidates[1:4]]
+    
     log.info("Strategy selected: %s %s via %s (confidence=%d score=%.1f)",
              winner["direction"], winner["epic"], winner["strategy"],
              winner["confidence"], winner["strategy_score"])
@@ -841,14 +1052,16 @@ def strategy_scored_selector(
 
 # ── AI Decision ───────────────────────────────────────────────────────────────
 def python_select_best(
-    signals_by_epic: Dict[str, Dict],
+    mtf_signals_by_epic: Dict[str, Dict],
     high_impact_news: bool = False,
     cooldown_filter: Optional[callable] = None,
+    last_selected_epic: Optional[str] = None,
+    bot_ref: Optional[Any] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Two-tier best-setup selector:
-      Tier 1 — Strategy Engine (3-strategy framework with MACD/RSI/EMA bounces).
-      Tier 2 — Fallback: ADX≥threshold, EMA aligned, price vs VWAP.
+      Tier 1 — Strategy Engine (Multi-timeframe confirmation and 6-factor scoring).
+      Tier 2 — Fallback: ADX≥threshold, EMA aligned, price vs VWAP (using 1H).
 
     Returns the best candidate dict or None if no valid setup exists.
     """
@@ -856,13 +1069,21 @@ def python_select_best(
         return None
 
     # ── Tier 1: Strategy-aware selection ──
-    strategy_winner = strategy_scored_selector(signals_by_epic)
+    strategy_winner = strategy_scored_selector(
+        mtf_signals_by_epic,
+        last_selected_epic=last_selected_epic,
+        high_impact_news=high_impact_news,
+        bot_ref=bot_ref
+    )
     if strategy_winner is not None:
         return strategy_winner
 
     # ── Tier 2: Traditional ADX/EMA/VWAP fallback ──
     candidates = []
-    for epic, s in signals_by_epic.items():
+    for epic, mtf in mtf_signals_by_epic.items():
+        s = mtf.get("tf_1h")
+        if not s:
+            continue
         adx   = s.get("adx14") or 0
         e9    = s.get("ema9")
         e21   = s.get("ema21")
@@ -897,6 +1118,14 @@ def python_select_best(
             continue
         if direction == "SELL" and price > e21 - 0.3 * atr:
             continue
+            
+        rr = round(tp_d / sl_d, 2) if sl_d > 0 else 0.0
+        tf_status = {
+            "tf_1h": direction,
+            "tf_30m": "HOLD",
+            "tf_15m": "HOLD"
+        }
+        
         candidates.append({
             "epic":       epic,
             "direction":  direction,
@@ -904,6 +1133,7 @@ def python_select_best(
             "ema_spread": ema_spread,
             "sl_distance": sl_d,
             "tp_distance": tp_d,
+            "rr_ratio":   rr,
             "price":      price,
             "vwap":       vwap,
             "ema9":       e9,
@@ -912,6 +1142,9 @@ def python_select_best(
             "confidence": 50,
             "entry":      price,
             "stop_loss":  None,  # calculated downstream
+            "take_profit": None, # calculated downstream
+            "tf_status":  tf_status,
+            "alternatives": []
         })
 
     if not candidates:
@@ -920,6 +1153,9 @@ def python_select_best(
     winner = sorted(candidates,
                     key=lambda x: (x["adx"], x["ema_spread"]),
                     reverse=True)[0]
+
+    # Track top 3 alternatives
+    winner["alternatives"] = [c["epic"] for c in candidates if c["epic"] != winner["epic"]][:3]
 
     log.info("Fallback selected: %s %s  ADX=%.1f  EMA_spread=%.4f",
              winner["direction"], winner["epic"],
@@ -1076,29 +1312,50 @@ class RiskGovernor:
         self.tripped=False; self.trip_reason=""
         self.cooldown_minutes=15
         self.last_exit_time: Dict[str,datetime]={}  # epic → timestamp of last exit
+        self.trades_this_hour = 0
+        self.current_hour: Optional[str] = None
+
     def evaluate(self,equity):
         with self._lock:
             event=None; today=datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            hour=datetime.now(timezone.utc).strftime("%Y-%m-%d-%H")
+            
             if self.day!=today:
                 if self.tripped: event="reset"
                 self.day=today; self.day_start_equity=equity
                 self.trades_today=0; self.trades_by_epic={}
                 self.tripped=False; self.trip_reason=""
+
+            if self.current_hour!=hour:
+                self.current_hour=hour
+                self.trades_this_hour=0
+
             if equity and not self.day_start_equity: self.day_start_equity=equity
             dpnl=(equity-self.day_start_equity if equity and self.day_start_equity else 0.)
             if self.tripped: return{"allowed":False,"reason":self.trip_reason,"event":event,"daily_pnl":dpnl}
+            
             if self.trades_today>=CFG.MAX_TRADES_PER_DAY:
                 self.tripped=True; self.trip_reason=f"Max {CFG.MAX_TRADES_PER_DAY} trades/day."
                 return{"allowed":False,"reason":self.trip_reason,"event":"trip","daily_pnl":dpnl}
-            if dpnl<=-abs(CFG.MAX_DAILY_LOSS):
+
+            if self.trades_this_hour>=CFG.MAX_TRADES_PER_HOUR:
+                return{"allowed":False,"reason":f"Max {CFG.MAX_TRADES_PER_HOUR} trades/hour. Hourly limit reached.","event":None,"daily_pnl":dpnl}
+
+            if CFG.MAX_DAILY_LOSS > 0 and dpnl<=-abs(CFG.MAX_DAILY_LOSS):
                 self.tripped=True; self.trip_reason=f"Daily loss limit ({dpnl:.2f})."
                 return{"allowed":False,"reason":self.trip_reason,"event":"trip","daily_pnl":dpnl}
             return{"allowed":True,"reason":"","event":event,"daily_pnl":dpnl}
+
     def record_trade(self,epic=""):
-        with self._lock: self.trades_today+=1; self.trades_by_epic[epic]=self.trades_by_epic.get(epic,0)+1
+        with self._lock:
+            self.trades_today+=1
+            self.trades_this_hour+=1
+            self.trades_by_epic[epic]=self.trades_by_epic.get(epic,0)+1
+
     def record_exit(self,epic=""):
         """Record the time a position was exited (for cooldown)"""
         with self._lock: self.last_exit_time[epic]=datetime.now(timezone.utc)
+
     def can_trade_epic(self,epic:str)->bool:
         """Cooldown: skip epic if it was exited within cooldown_minutes"""
         with self._lock:
@@ -1106,31 +1363,99 @@ class RiskGovernor:
             if not last: return True
             elapsed=(datetime.now(timezone.utc)-last).total_seconds()/60
             return elapsed>=self.cooldown_minutes
+
+    def can_trade_this_hour(self) -> bool:
+        with self._lock:
+            hour=datetime.now(timezone.utc).strftime("%Y-%m-%d-%H")
+            if self.current_hour!=hour:
+                return True
+            return self.trades_this_hour < CFG.MAX_TRADES_PER_HOUR
+
     def manual_resume(self):
         with self._lock: self.tripped=False; self.trip_reason=""
+
     def snapshot(self):
         return{"day":self.day,"trades_today":self.trades_today,"trades_by_epic":self.trades_by_epic,
                "max_trades_per_day":CFG.MAX_TRADES_PER_DAY,"day_start_equity":self.day_start_equity,
                "max_daily_loss":CFG.MAX_DAILY_LOSS,"tripped":self.tripped,"trip_reason":self.trip_reason}
 
 # ── Bot ───────────────────────────────────────────────────────────────────────
+def format_trade_report(winner: Dict[str, Any]) -> str:
+    tf = winner.get("tf_status", {}) or {}
+    tf_str = (
+        f"1H: {tf.get('tf_1h', '—')} ✅ / "
+        f"30M: {tf.get('tf_30m', '—')} {'✅' if tf.get('tf_30m') == tf.get('tf_1h') or tf.get('tf_30m') == 'HOLD' else '❌'} / "
+        f"15M: {tf.get('tf_15m', '—')} {'✅' if tf.get('tf_15m') == tf.get('tf_1h') else '⚠️'}"
+    )
+    
+    alts = winner.get("alternatives", [])
+    alts_str = ", ".join(alts) if alts else "None"
+    
+    entry = winner.get("entry") or 0.0
+    tp_dist = winner.get("tp_distance") or 0.0
+    direction = winner.get("direction", "BUY")
+    tp = entry + tp_dist if direction == "BUY" else entry - tp_dist
+    
+    report = (
+        f"<b>📊 Trade Execution Report</b>\n"
+        f"1. Selected Coin: <b>{winner.get('epic')}</b> ({direction})\n"
+        f"2. Strategy: {winner.get('strategy')}\n"
+        f"3. Timeframe Confirmation: {tf_str}\n"
+        f"4. Entry Price: {entry:.4f}\n"
+        f"5. Stop Loss: {winner.get('stop_loss')}\n"
+        f"6. Take Profit: {tp:.4f}\n"
+        f"7. Risk-to-Reward Ratio: {winner.get('rr_ratio', 0.0)}:1\n"
+        f"8. Confidence Score: {winner.get('confidence') or 0}%\n"
+        f"9. Selection Reason: {winner.get('reason')}\n"
+        f"10. Alternatives Considered: {alts_str}"
+    )
+    return report
+
+
 class ScalpBot:
     def __init__(self,exchange:BaseExchange):
         self.exchange=exchange; self._lock=threading.Lock()
         self.governor=RiskGovernor(); self.last_tick: Dict[str,Any]={"status":"no-run-yet"}
         self.tick_count=0; self.news_active=False
         self._prev_open_epics: set = set()  # track epics that were open in previous tick
+        self.open_positions_track: Dict[str, Dict] = {}
+        self.post_loss_cooldown_until: Optional[datetime] = None
+        self.stopped_out_epics_cooldown: Dict[str, datetime] = {}
+        self.last_selected_epic: Optional[str] = None
+        self.in_recovery_mode: bool = False
+
+    def is_epic_penalized(self, epic: str) -> bool:
+        until = self.stopped_out_epics_cooldown.get(epic.upper())
+        if not until:
+            return False
+        return datetime.now(timezone.utc) < until
 
     def run_once(self) -> Dict[str,Any]:
         with self._lock:
             ts=datetime.now(timezone.utc).isoformat()
             result: Dict[str,Any]={"time":ts}
             try:
+                # Loss recovery cooldown check
+                if self.post_loss_cooldown_until:
+                    remaining = (self.post_loss_cooldown_until - datetime.now(timezone.utc)).total_seconds()
+                    if remaining > 0:
+                        log.info("Skipping execution: post-loss recovery cooldown active. %.1fs remaining", remaining)
+                        result["status"] = "ok"
+                        result["reason"] = f"SKIPPED: post-loss recovery cooldown ({int(remaining)}s remaining)"
+                        result["trade"] = {"status": "SKIPPED", "reason": "post-loss cooldown"}
+                        self.tick_count += 1; self.last_tick = result; return result
+                    else:
+                        self.post_loss_cooldown_until = None
+
                 # 1. Balance + governor
                 bal=self.exchange.get_balance()
                 equity=bal["balance"]+bal.get("pnl",0)
                 gov=self.governor.evaluate(equity)
-                result["governor"]=self.governor.snapshot()
+                result["governor"] = {
+                    **self.governor.snapshot(),
+                    "trades_this_hour": self.governor.trades_this_hour,
+                    "max_trades_per_hour": CFG.MAX_TRADES_PER_HOUR
+                }
                 result["daily_pnl"]=round(gov.get("daily_pnl",0.),2)
                 if gov.get("event")=="trip":
                     notify(f"🛑 <b>Circuit breaker</b>\n{gov['reason']}\nPaused until UTC midnight.")
@@ -1140,23 +1465,39 @@ class ScalpBot:
                     result["status"]="paused"; result["reason"]=gov["reason"]
                     self.tick_count+=1; self.last_tick=result; return result
 
-                # 2. Fetch all signals
-                signals_by_epic: Dict[str,Dict]={}
+                # 2. Fetch all signals (using MTF)
+                mtf_signals_by_epic: Dict[str, Dict] = {}
+                signals_by_epic: Dict[str, Dict] = {}  # 1H signals for display & fallback
                 for epic in CFG.EPICS:
-                    try: signals_by_epic[epic]=self.exchange.get_signals(epic)
-                    except Exception as e: log.error("[%s] signals failed: %s",epic,e)
-                result["signals"]={e:{"price":s.get("price"),"ema9":s.get("ema9"),
-                    "ema21":s.get("ema21"),"rsi14":s.get("rsi14"),"atr14":s.get("atr14"),
-                    "adx14":s.get("adx14"),"vwap":s.get("vwap"),
-                    "sma20":s.get("sma20"),
-                    "macd_line":s.get("macd_line"),"macd_signal":s.get("macd_signal"),
-                    "macd_histogram":s.get("macd_histogram"),
-                    "macd_bullish_cross":s.get("macd_bullish_cross"),
-                    "macd_bearish_cross":s.get("macd_bearish_cross"),
-                    "rsi_cross_above_30":s.get("rsi_cross_above_30"),
-                    "rsi_cross_below_70":s.get("rsi_cross_below_70"),
-                    "sl_distance":s.get("sl_distance"),"tp_distance":s.get("tp_distance")}
-                    for e,s in signals_by_epic.items()}
+                    try:
+                        mtf_data = self.exchange.get_signals_mtf(epic)
+                        mtf_signals_by_epic[epic] = mtf_data
+                        signals_by_epic[epic] = mtf_data["tf_1h"]
+                    except Exception as e:
+                        log.error("[%s] MTF signals failed: %s", epic, e)
+                        
+                result["signals"] = {
+                    e: {
+                        "price": s.get("tf_1h", {}).get("price"),
+                        "ema9": s.get("tf_1h", {}).get("ema9"),
+                        "ema21": s.get("tf_1h", {}).get("ema21"),
+                        "rsi14": s.get("tf_1h", {}).get("rsi14"),
+                        "atr14": s.get("tf_1h", {}).get("atr14"),
+                        "adx14": s.get("tf_1h", {}).get("adx14"),
+                        "vwap": s.get("tf_1h", {}).get("vwap"),
+                        "sma20": s.get("tf_1h", {}).get("sma20"),
+                        "macd_line": s.get("tf_1h", {}).get("macd_line"),
+                        "macd_signal": s.get("tf_1h", {}).get("macd_signal"),
+                        "macd_histogram": s.get("tf_1h", {}).get("macd_histogram"),
+                        "macd_bullish_cross": s.get("tf_1h", {}).get("macd_bullish_cross"),
+                        "macd_bearish_cross": s.get("tf_1h", {}).get("macd_bearish_cross"),
+                        "rsi_cross_above_30": s.get("tf_1h", {}).get("rsi_cross_above_30"),
+                        "rsi_cross_below_70": s.get("tf_1h", {}).get("rsi_cross_below_70"),
+                        "sl_distance": s.get("tf_1h", {}).get("sl_distance"),
+                        "tp_distance": s.get("tf_1h", {}).get("tp_distance")
+                    }
+                    for e, s in mtf_signals_by_epic.items()
+                }
 
                 # 3. Fetch open positions
                 open_positions=[]
@@ -1164,19 +1505,66 @@ class ScalpBot:
                 except Exception as e: log.error("get_open_positions failed: %s",e)
                 result["open_positions"]=open_positions
 
-                # Detect exited positions (were open last tick, gone now → stopped out / tp hit)
+                # Track positions entry for loss recovery detection
+                for p in open_positions:
+                    ep = str(p.get("epic", "")).upper()
+                    if ep not in self.open_positions_track:
+                        self.open_positions_track[ep] = {
+                            "epic": ep,
+                            "direction": p.get("direction"),
+                            "size": p.get("size"),
+                            "entry_price": p.get("entry_price") or p.get("level"),
+                        }
+
+                # Detect exited positions
                 current_epics={str(p.get("epic","")).upper() for p in open_positions}
                 exited_epics=self._prev_open_epics-current_epics
                 for ep in exited_epics:
                     self.governor.record_exit(ep)
-                    log.info("Cooldown: %s exited, cooling %d min",ep,self.governor.cooldown_minutes)
+                    
+                    pos_info = self.open_positions_track.get(ep, {})
+                    direction = pos_info.get("direction", "BUY")
+                    entry = pos_info.get("entry_price")
+                    
+                    last_price = None
+                    sig = signals_by_epic.get(ep)
+                    if sig:
+                        last_price = sig.get("price")
+                        
+                    is_loss = False
+                    if entry and last_price:
+                        if direction == "BUY" and last_price < entry:
+                            is_loss = True
+                        elif direction == "SELL" and last_price > entry:
+                            is_loss = True
+                            
+                    if is_loss:
+                        log.warning("Loss / SL hit detected on %s! Cooldown 30 min.", ep)
+                        self.post_loss_cooldown_until = datetime.now(timezone.utc) + timedelta(minutes=30)
+                        self.stopped_out_epics_cooldown[ep] = datetime.now(timezone.utc) + timedelta(minutes=120)
+                        self.in_recovery_mode = True
+                        notify(f"🛑 <b>Loss / SL Hit on {ep}</b>\n"
+                               f"Direction: {direction}\n"
+                               f"Entry: {entry}\n"
+                               f"Estimated Exit: {last_price}\n"
+                               f"30-min loss recovery cooldown active. {ep} penalized for 2h. Recovery trade requires 85% confidence.")
+                    else:
+                        notify(f"🎉 <b>Position closed on {ep}</b> (Profit or Manual close)")
+                        
+                    if ep in self.open_positions_track:
+                        del self.open_positions_track[ep]
+                        
                 self._prev_open_epics=current_epics
 
-                # 4. Python pre-selects the best setup (guaranteed correct, no hallucination)
-                # Filter out epics on cooldown (recently exited)
-                coolable = {e:s for e,s in signals_by_epic.items()
+                # 4. Python pre-selects the best setup
+                coolable = {e:s for e,s in mtf_signals_by_epic.items()
                             if self.governor.can_trade_epic(e)}
-                python_winner = python_select_best(coolable, self.news_active)
+                python_winner = python_select_best(
+                    coolable,
+                    high_impact_news=self.news_active,
+                    last_selected_epic=self.last_selected_epic,
+                    bot_ref=self
+                )
                 result["python_winner"] = python_winner
 
                 if python_winner:
@@ -1190,7 +1578,6 @@ class ScalpBot:
 
                 # 5. Decision — Python-only mode or AI confirmation
                 if CFG.SKIP_AI or not CFG.OPENROUTER_API_KEY:
-                    # Pure Python mode: Python winner IS the decision
                     if python_winner and not self.news_active:
                         strat_name = python_winner.get("strategy", "Fallback ADX/EMA")
                         entry = python_winner.get("entry")
@@ -1218,7 +1605,6 @@ class ScalpBot:
                                               else "News lock active")
                     result["mode"] = "python_only"
                 else:
-                    # AI confirmation mode: Python pre-selects, AI confirms sizing
                     decision = ask_ai(signals_by_epic, open_positions,
                                       bal["available"], self.news_active, python_winner)
                     result["mode"] = "ai_confirmed"
@@ -1251,7 +1637,7 @@ class ScalpBot:
                     sig=signals_by_epic.get(symbol,{})
                     sl_dist=float(ed.get("stop_loss") or sig.get("sl_distance") or 0)
                     tp_dist=float(ed.get("take_profit") or sig.get("tp_distance") or 0)
-                    # Python overrides AI's lot_size (AI often forgets account_balance)
+                    
                     avail_cap = min(bal["available"], CFG.SWING_ALLOCATION) if CFG.SWING_ALLOCATION > 0 else bal["available"]
                     py_lot = (python_winner and sl_dist>0 and
                               round(math.floor(avail_cap*CFG.RISK_PCT/sl_dist*1000)/1000, 3)) or 0
@@ -1262,13 +1648,36 @@ class ScalpBot:
                         log.info("[%s] %s: %s",symbol,action,trade.get("status"))
                         if trade.get("status") in("ACCEPTED","SUBMITTED"):
                             self.governor.record_trade(symbol)
-                            notify(f"✅ <b>{action} {trade.get('size')}</b> {symbol}\n"
-                                   f"~{sig.get('price')} | SL {sl_dist:.4f} / TP {tp_dist:.4f}\n"
-                                   f"ADX: {sig.get('adx14',0):.1f} | {reason[:100]}")
+                            self.last_selected_epic = symbol
+                            self.in_recovery_mode = False
+                            
+                            # Send 10-field trade execution report
+                            report = format_trade_report(python_winner if python_winner and python_winner.get("epic") == symbol else {
+                                "epic": symbol,
+                                "direction": action,
+                                "strategy": decision.get("strategy") or "Fallback ADX/EMA",
+                                "entry": sig.get("price"),
+                                "stop_loss": sig.get("price") - sl_dist if action == "BUY" else sig.get("price") + sl_dist,
+                                "sl_distance": sl_dist,
+                                "tp_distance": tp_dist,
+                                "rr_ratio": round(tp_dist/sl_dist, 2) if sl_dist > 0 else 0,
+                                "confidence": decision.get("confidence", 50) if isinstance(decision.get("confidence"), int) else 50,
+                                "reason": reason,
+                                "tf_status": python_winner.get("tf_status") if python_winner else {"tf_1h": action, "tf_30m": "HOLD", "tf_15m": "HOLD"},
+                                "alternatives": python_winner.get("alternatives") if python_winner else []
+                            })
+                            notify(report)
                     else:
                         result["trade"]={"status":"SKIPPED","reason":"zero sl/tp/size from AI"}
                 else:
                     result["trade"]={"status":"HOLD"}
+
+                # Check if high-confidence setup was skipped
+                if python_winner and python_winner.get("confidence", 0) >= CFG.MTF_MIN_CONFIDENCE and result.get("trade", {}).get("status") != "ACCEPTED" and result.get("trade", {}).get("status") != "SUBMITTED":
+                    report = format_trade_report(python_winner)
+                    skip_reason = result.get("reason") or "circuit breaker / risk restrictions"
+                    report = f"⚠️ <b>SKIPPED HIGH-CONFIDENCE Setup Scan</b>\nReason: {skip_reason}\n\n" + report
+                    notify(report)
 
                 result["status"]="ok"
             except NotImplementedError as e:
@@ -1998,7 +2407,7 @@ def analyze_swing_positions(exchange: BaseExchange) -> Dict[str, Any]:
         "positions": analysis,
         "total_pnl": round(total_pnl, 2),
         "total_risk_exposed": round(total_risk, 2),
-        "max_positions": 2,
+        "max_positions": CFG.MAX_POSITIONS,
         "current_count": len(analysis),
         "summary": (
             f"{len(analysis)} position(s) open. "
@@ -2026,8 +2435,8 @@ def execute_swing_trade(
 
     # 2. Check max positions
     positions = exchange.get_open_positions()
-    if len(positions) >= 2:
-        return {"status": "REJECTED", "reason": "Already have 2 open positions (max)"}
+    if len(positions) >= CFG.MAX_POSITIONS:
+        return {"status": "REJECTED", "reason": f"Already have {CFG.MAX_POSITIONS} open positions (max)"}
 
     # 3. Check we don't already have a position in this epic
     if any(str(p.get("epic", "")).upper() == epic.upper() for p in positions):
@@ -2065,16 +2474,21 @@ async def lifespan(app:FastAPI):
     except Exception as e: log.error("Connect failed: %s",e)
     app.state.bot=ScalpBot(ex)
     sched=AsyncIOScheduler(timezone="UTC")
-    sched.add_job(trading_tick,"interval",seconds=CFG.LOOP_SECONDS,
-                  id="loop",max_instances=1,coalesce=True,misfire_grace_time=30)
+    if CFG.BOT_MODE == "AUTO":
+        sched.add_job(trading_tick,"interval",seconds=CFG.LOOP_SECONDS,
+                      id="loop",max_instances=1,coalesce=True,misfire_grace_time=30)
+        log.info("AUTO mode: scheduled loop every %ss", CFG.LOOP_SECONDS)
+    else:
+        log.info("MANUAL mode: auto-trading loop is paused/disabled")
     sched.start(); app.state.scheduler=sched
     log.info("CONFIG → epics=%s loop=%ss ADX_min=%s SL×%.1f TP×%.1f",
              CFG.EPICS,CFG.LOOP_SECONDS,CFG.ADX_MIN,CFG.SL_ATR_MULT,CFG.TP_ATR_MULT)
     if CFG.NOTIFY_ON_BOOT:
         notify(f"🤖 <b>Swing Engine v4 online</b>\n"
                f"instruments: {', '.join(CFG.EPICS)}\n"
-               f"loop: {CFG.LOOP_SECONDS}s | ADX≥{CFG.ADX_MIN} | $100 alloc, $1.50 risk")
-    if CFG.RUN_ON_START: asyncio.create_task(trading_tick())
+               f"mode: {CFG.BOT_MODE} | loop: {CFG.LOOP_SECONDS}s | ADX≥{CFG.ADX_MIN} | max pos: {CFG.MAX_POSITIONS}")
+    if CFG.RUN_ON_START and CFG.BOT_MODE == "AUTO":
+        asyncio.create_task(trading_tick())
     try: yield
     finally: sched.shutdown(wait=False)
 
@@ -2105,16 +2519,66 @@ def dashboard():
 def config_check():
     instruments={}
     for epic in CFG.EPICS:
-        instruments[epic]={"pip_size":pip_size(epic),"sl_atr_mult":CFG.SL_ATR_MULT,
-                           "tp_atr_mult":CFG.TP_ATR_MULT,"adx_min":CFG.ADX_MIN}
+        instruments[epic] = {"pip_size":pip_size(epic),"sl_atr_mult":CFG.SL_ATR_MULT,
+                             "tp_atr_mult":CFG.TP_ATR_MULT,"adx_min":CFG.ADX_MIN}
     return{"epics":CFG.EPICS,"instruments":instruments,"risk_pct":CFG.RISK_PCT,
            "max_trades_per_day":CFG.MAX_TRADES_PER_DAY,"max_daily_loss":CFG.MAX_DAILY_LOSS}
 
 @app.get("/status",dependencies=[Depends(require_token)])
 def status():
     bot:ScalpBot=app.state.bot
-    return{"tick_count":bot.tick_count,"news_active":bot.news_active,
-           "governor":bot.governor.snapshot(),"last_tick":bot.last_tick}
+    cooldown_active = False
+    cooldown_remaining = 0
+    if bot.post_loss_cooldown_until:
+        remaining = (bot.post_loss_cooldown_until - datetime.now(timezone.utc)).total_seconds()
+        if remaining > 0:
+            cooldown_active = True
+            cooldown_remaining = int(remaining)
+            
+    return {
+        "tick_count": bot.tick_count,
+        "news_active": bot.news_active,
+        "bot_mode": CFG.BOT_MODE,
+        "cooldown_active": cooldown_active,
+        "cooldown_remaining": cooldown_remaining,
+        "in_recovery_mode": getattr(bot, "in_recovery_mode", False),
+        "governor": {
+            **bot.governor.snapshot(),
+            "trades_this_hour": bot.governor.trades_this_hour,
+            "max_trades_per_hour": CFG.MAX_TRADES_PER_HOUR,
+        },
+        "last_tick": bot.last_tick
+    }
+
+class ModeRequest(BaseModel):
+    mode: str
+
+@app.post("/mode", dependencies=[Depends(require_token)])
+def set_bot_mode(body: ModeRequest):
+    mode = body.mode.upper()
+    if mode not in ("AUTO", "MANUAL"):
+        raise HTTPException(400, "Invalid mode. Must be AUTO or MANUAL.")
+    
+    CFG.BOT_MODE = mode
+    scheduler = app.state.scheduler
+    
+    try:
+        scheduler.remove_job("loop")
+    except Exception:
+        pass
+        
+    if mode == "AUTO":
+        scheduler.add_job(trading_tick, "interval", seconds=CFG.LOOP_SECONDS,
+                          id="loop", max_instances=1, coalesce=True, misfire_grace_time=30)
+        log.info("Bot mode set to AUTO. Scheduled trading loop every %ss.", CFG.LOOP_SECONDS)
+    else:
+        log.info("Bot mode set to MANUAL. Auto-trading loop paused.")
+        
+    return {"status": "success", "mode": mode}
+
+@app.get("/mode", dependencies=[Depends(require_token)])
+def get_bot_mode():
+    return {"mode": CFG.BOT_MODE}
 
 @app.get("/signals/{epic}",dependencies=[Depends(require_token)])
 def signals(epic:str): return app.state.bot.exchange.get_signals(epic.upper())
@@ -2172,14 +2636,14 @@ def swing_status():
         },
         "positions": {
             "open": len(positions),
-            "max": 2,
+            "max": CFG.MAX_POSITIONS,
             "details": swing_pos,
         },
         "config": {
             "resolution": CFG.RESOLUTION,
             "risk_per_trade_pct": CFG.RISK_PCT,
             "risk_per_trade_usd": 1.50,
-            "max_positions": 2,
+            "max_positions": CFG.MAX_POSITIONS,
         },
     }
 
@@ -2262,11 +2726,11 @@ def swing_execute(body: SwingExecuteRequest):
 
     # Check max positions
     positions = exchange.get_open_positions()
-    if len(positions) >= 2:
+    if len(positions) >= CFG.MAX_POSITIONS:
         return {
             "status": "MAX_POSITIONS",
             "epic": epic,
-            "message": "Already have 2 open positions (max)",
+            "message": f"Already have {CFG.MAX_POSITIONS} open positions (max)",
             "positions_held": len(positions),
         }
 
@@ -2440,10 +2904,10 @@ def swing_auto_execute(body: SwingAutoExecuteRequest = None):
 
     # Phase 2: Check positions
     positions = exchange.get_open_positions()
-    if len(positions) >= 2:
+    if len(positions) >= CFG.MAX_POSITIONS:
         return {
             "status": "MAX_POSITIONS",
-            "message": f"Already have {len(positions)}/2 positions open. Close one first or use /swing/positions to monitor.",
+            "message": f"Already have {len(positions)}/{CFG.MAX_POSITIONS} positions open. Close one first or use /swing/positions to monitor.",
             "positions": positions,
         }
 
@@ -2651,31 +3115,53 @@ def strategy_scan_all():
     Scan all configured assets and return the best strategy-based setup.
     Shows which strategy triggered, entry, stop loss, and confidence for each.
     """
-    exchange = app.state.bot.exchange
+    bot: ScalpBot = app.state.bot
+    exchange = bot.exchange
     results = []
+    mtf_signals = {}
 
     for epic in CFG.EPICS:
         try:
-            signals = exchange.get_signals(epic)
-            strat = evaluate_strategies_for_epic(signals)
-            results.append({
-                "epic": epic,
-                "price": signals.get("price"),
-                "direction": strat["direction"],
-                "strategy": strat.get("strategy"),
-                "entry": strat.get("entry"),
-                "stop_loss": strat.get("stop_loss"),
-                "confidence": strat.get("confidence"),
-                "reason": strat.get("reason"),
-                "divergence_warning": strat.get("divergence_warning", False),
-                "adx14": signals.get("adx14"),
-                "rsi14": signals.get("rsi14"),
-            })
+            mtf_data = exchange.get_signals_mtf(epic)
+            mtf_signals[epic] = mtf_data
+            
+            # Evaluate using the MTF logic
+            winner = strategy_scored_selector(
+                {epic: mtf_data},
+                last_selected_epic=bot.last_selected_epic,
+                bot_ref=bot
+            )
+            
+            if winner:
+                results.append(winner)
+            else:
+                s_1h = mtf_data["tf_1h"]
+                results.append({
+                    "epic": epic,
+                    "direction": "HOLD",
+                    "strategy": None,
+                    "entry": s_1h.get("price"),
+                    "stop_loss": None,
+                    "take_profit": None,
+                    "sl_distance": 0,
+                    "tp_distance": 0,
+                    "rr_ratio": 0,
+                    "confidence": 0,
+                    "reason": "MTF criteria not met",
+                    "tf_status": {"tf_1h": "HOLD", "tf_30m": "HOLD", "tf_15m": "HOLD"},
+                    "alternatives": []
+                })
         except Exception as e:
             results.append({"epic": epic, "error": str(e)})
 
-    actionable = [r for r in results if r.get("direction") in ("BUY", "SELL") and r.get("confidence", 0) >= 50]
-    best = max(actionable, key=lambda x: x.get("confidence", 0)) if actionable else None
+    # Best overall among all candidates
+    best = strategy_scored_selector(
+        mtf_signals,
+        last_selected_epic=bot.last_selected_epic,
+        bot_ref=bot
+    )
+
+    actionable = [r for r in results if r.get("direction") in ("BUY", "SELL")]
 
     return {
         "scan": results,
